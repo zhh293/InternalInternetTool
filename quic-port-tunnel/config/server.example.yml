@@ -1,0 +1,11 @@
+listen: 127.0.0.1:7443
+bindAddress: 127.0.0.1
+identityFile: ../runtime/identity.p12
+clients:
+  office:
+    credentialFile: ../runtime/office.token
+    protocols: [tcp, udp]
+    ports: [18080, 1053]
+filters:
+  log: 10
+

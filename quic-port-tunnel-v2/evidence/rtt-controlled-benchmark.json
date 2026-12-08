@@ -1,0 +1,142 @@
+{
+  "environment": "Tencent Cloud Ubuntu VM, 2 vCPU, isolated netns + veth, netem 67 ms each direction (measured min RTT 134 ms); server inside netns, client and echo origin on host side, load generator inside netns next to the server",
+  "scenario": "100 requests per concurrency, 128 KiB length-prefixed bidirectional echo; latency excludes visitor TCP connect",
+  "legacy_0_4_1_tls_tcp": [
+    {
+      "concurrency": 1,
+      "successes": 100,
+      "requests": 100,
+      "megabit_s": 5.03,
+      "p95_ms": 426.0,
+      "p99_ms": 429.3,
+      "errors": 0
+    },
+    {
+      "concurrency": 4,
+      "successes": 100,
+      "requests": 100,
+      "megabit_s": 20.04,
+      "p95_ms": 446.0,
+      "p99_ms": 447.7,
+      "errors": 0
+    },
+    {
+      "concurrency": 16,
+      "successes": 100,
+      "requests": 100,
+      "megabit_s": 72.56,
+      "p95_ms": 545.0,
+      "p99_ms": 551.3,
+      "errors": 0
+    }
+  ],
+  "quic_delivered_128KiB_4MiB_16KiB_chunk": [
+    {
+      "concurrency": 1,
+      "successes": 100,
+      "requests": 100,
+      "megabit_s": 4.73,
+      "p95_ms": 458.7,
+      "p99_ms": 462.1,
+      "errors": 0
+    },
+    {
+      "concurrency": 4,
+      "successes": 100,
+      "requests": 100,
+      "megabit_s": 17.76,
+      "p95_ms": 553.0,
+      "p99_ms": 689.2,
+      "errors": 0
+    },
+    {
+      "concurrency": 16,
+      "successes": 100,
+      "requests": 100,
+      "megabit_s": 25.34,
+      "p95_ms": 1754.2,
+      "p99_ms": 1756.0,
+      "errors": 0
+    }
+  ],
+  "quic_experiment_1MiB_32MiB_16KiB_chunk": [
+    {
+      "concurrency": 1,
+      "successes": 100,
+      "requests": 100,
+      "megabit_s": 4.67,
+      "p95_ms": 459.6,
+      "p99_ms": 463.4,
+      "errors": 0
+    },
+    {
+      "concurrency": 4,
+      "successes": 100,
+      "requests": 100,
+      "megabit_s": 18.0,
+      "p95_ms": 541.5,
+      "p99_ms": 591.9,
+      "errors": 0
+    },
+    {
+      "concurrency": 16,
+      "successes": 100,
+      "requests": 100,
+      "megabit_s": 23.47,
+      "p95_ms": 1521.6,
+      "p99_ms": 2434.1,
+      "errors": 0
+    }
+  ],
+  "quic_experiment_1MiB_32MiB_64KiB_chunk": [
+    {
+      "concurrency": 1,
+      "successes": 100,
+      "requests": 100,
+      "megabit_s": 4.68,
+      "p95_ms": 457.3,
+      "p99_ms": 459.3,
+      "errors": 0
+    },
+    {
+      "concurrency": 4,
+      "successes": 100,
+      "requests": 100,
+      "megabit_s": 17.62,
+      "p95_ms": 623.3,
+      "p99_ms": 710.1,
+      "errors": 0
+    },
+    {
+      "concurrency": 16,
+      "successes": 100,
+      "requests": 100,
+      "megabit_s": 25.43,
+      "p95_ms": 1759.6,
+      "p99_ms": 1767.8,
+      "errors": 0
+    }
+  ],
+  "quic_experiment_1MiB_payload_128KiB_window": [
+    {
+      "concurrency": 1,
+      "successes": 20,
+      "requests": 20,
+      "megabit_s": 5.77,
+      "p95_ms": 2930.4,
+      "p99_ms": 2931.6,
+      "errors": 0
+    },
+    {
+      "concurrency": 4,
+      "successes": 20,
+      "requests": 20,
+      "megabit_s": 21.99,
+      "p95_ms": 3368.8,
+      "p99_ms": 3457.9,
+      "errors": 0
+    }
+  ],
+  "quic_sustained_16_flows_300_requests_megabit_s": 33.05,
+  "conclusion": "At 1 and 4 concurrent flows QUIC is within 6-12% of legacy TLS/TCP. At 16 flows legacy scales to 72.56 Mbit/s while QUIC plateaus at 23-25 Mbit/s. Enlarging stream/connection windows and the read chunk did not move the plateau, so the limit is not the application's 128 KiB/4 MiB flow-control setting; a 300-request sustained run rose to 33.05 Mbit/s, consistent with QUIC congestion-window ramp-up or connection-level pacing on the 134 ms path. The delivered configuration is unchanged."
+}

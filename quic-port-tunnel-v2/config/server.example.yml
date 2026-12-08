@@ -1,0 +1,16 @@
+listen: 0.0.0.0:7443
+bindAddress: 0.0.0.0
+identityFile: ./identity.p12
+clients:
+  office:
+    credentialFile: ./office.token
+    protocols: [tcp, udp]
+    ports: [18080, 1053]
+filters:
+  log: 10
+limits:
+  maxClients: 32
+  tcp: 64
+  udp: 64
+  datagram: true
+  datagramQueue: 32

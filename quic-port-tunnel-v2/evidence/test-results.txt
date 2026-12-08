@@ -1,0 +1,22 @@
+PASS codec fixtures, framing, malformed input, raw handoff, DATAGRAM header, SPI
+Artifacts: E:\内网穿透基础设施\quic-port-tunnel-v2\build\tmp\e2e-crq7irxi
+PASS wrong TLS public key and credentials leave the port closed
+PASS OS bind failure rolls back earlier TCP listener
+PASS forbidden port and missing DATAGRAM capability reject the entire batch
+PASS duplicate clientId preserves the owning session
+PASS TCP concurrent, unsolicited welcome, upload half-close and digest
+PASS UDP two visitors and same numeric port as TCP
+PASS empty UDP datagram
+PASS oversize accounting and fresh UDP association after expiry
+PASS server process loss, re-authentication and port rebind
+PASS concurrent plain HTTP visitors sharing the same published TCP port
+PASS client TCP pool full, configured local refusal and subsequent successful streams
+PASS upload backpressure at both stages, reverse traffic, isolated flow and 41943040 byte digest
+PASS download backpressure at both stages, isolated flow and 41943040 byte digest
+PASS TCP reservations and active flows returned to zero
+PASS real QUIC packet blackhole (18 drops), native-full accounting and recovery
+PASS QUIC link interruption, heartbeat timeout and fresh session
+PASS native QUIC DATAGRAM capacity=32, full outcome, accepted ownership, recovery boundary
+PASS QUIC/TLS rejects mismatched ALPN
+PASS graceful drain, port release, successor session ownership and cleanup
+exit=0

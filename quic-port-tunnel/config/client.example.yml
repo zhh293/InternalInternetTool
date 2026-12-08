@@ -1,0 +1,17 @@
+server:
+  endpoint: 127.0.0.1:7443
+  trustedPublicKeyFile: ../runtime/server-public.pem
+  clientId: office
+  credentialFile: ../runtime/office.token
+mappings:
+  - id: website
+    protocol: tcp
+    remotePort: 18080
+    localAddress: 127.0.0.1:8080
+  - id: dns
+    protocol: udp
+    remotePort: 1053
+    localAddress: 127.0.0.1:5353
+filters:
+  log: 10
+

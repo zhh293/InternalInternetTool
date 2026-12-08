@@ -1,0 +1,47 @@
+Verified local dependencies in E:\内网穿透基础设施\quic-port-tunnel\lib
+PASS TCP session aggregate cap and UDP per-association budget isolation
+PASS fixtures, fragmented/coalesced frames, validation, raw handoff, SPI
+Artifacts: E:\������͸������ʩ\quic-port-tunnel\build\tmp\e2e-lbcj4c13
+PASS wrong TLS public key and credentials leave the port closed
+PASS OS bind failure rolls back earlier TCP listener
+PASS forbidden port and missing DATAGRAM capability reject the entire batch
+PASS duplicate clientId preserves the owning session
+PASS TCP concurrent, unsolicited welcome, upload half-close and digest
+PASS UDP two visitors and same numeric port as TCP
+PASS empty UDP datagram
+PASS oversize accounting and fresh UDP association after expiry
+PASS server process loss, re-authentication and port rebind
+PASS concurrent plain HTTP visitors sharing the same published TCP port
+PASS client TCP pool full, configured local refusal and subsequent successful streams
+PASS upload backpressure at both stages, reverse traffic, isolated flow and 41943040 byte digest
+PASS download backpressure at both stages, isolated flow and 41943040 byte digest
+PASS TCP reservations and active flows returned to zero
+PASS real QUIC packet blackhole (18 drops), native-full accounting and recovery
+PASS QUIC link interruption, heartbeat timeout and fresh session
+PASS QUIC/TLS rejects mismatched ALPN
+PASS native QUIC DATAGRAM capacity=32, full outcome, accepted payload ownership, recovery, no replay of rejected sequence
+client=office state=CONNECTING
+client=office state=AUTHENTICATING
+session=cb0ba1d3-7a3e-4ba3-8d5f-c6f62528a35b state=AUTHENTICATED client=office
+client=office state=REGISTERING session=cb0ba1d3-7a3e-4ba3-8d5f-c6f62528a35b
+session=cb0ba1d3-7a3e-4ba3-8d5f-c6f62528a35b state=READY bindings=2
+client=office state=READY session=cb0ba1d3-7a3e-4ba3-8d5f-c6f62528a35b
+session=cb0ba1d3-7a3e-4ba3-8d5f-c6f62528a35b mapping=website protocol=tcp port=58993
+session=cb0ba1d3-7a3e-4ba3-8d5f-c6f62528a35b mapping=dns protocol=udp port=58993
+client=office close=stopped session=cb0ba1d3-7a3e-4ba3-8d5f-c6f62528a35b
+client=office state=CONNECTING
+client=office state=AUTHENTICATING
+client=office close=SESSION_BUSY
+client=office state=BACKOFF
+session=cb0ba1d3-7a3e-4ba3-8d5f-c6f62528a35b close=control_closed
+client=office state=CONNECTING
+client=office state=AUTHENTICATING
+session=01ebf2a4-65a9-415b-a509-bc798540360c state=AUTHENTICATED client=office
+client=office state=REGISTERING session=01ebf2a4-65a9-415b-a509-bc798540360c
+session=01ebf2a4-65a9-415b-a509-bc798540360c state=READY bindings=2
+session=01ebf2a4-65a9-415b-a509-bc798540360c mapping=website protocol=tcp port=58993
+session=01ebf2a4-65a9-415b-a509-bc798540360c mapping=dns protocol=udp port=58993
+client=office state=READY session=01ebf2a4-65a9-415b-a509-bc798540360c
+session=01ebf2a4-65a9-415b-a509-bc798540360c close=stopped
+client=office close=stopped session=01ebf2a4-65a9-415b-a509-bc798540360c
+PASS stop during queued OPEN, late worker dispatch, new session ownership, graceful drain and cleanup

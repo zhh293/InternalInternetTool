@@ -1,0 +1,34 @@
+{
+  "scenario": "public WAN: tunnel server on Tencent Cloud Ubuntu VM (43.155.178.232, 2 vCPU), tunnel client and echo origin on the Windows test host; visitors and load generator run on the VM against 127.0.0.1",
+  "path": "China -> Tencent Cloud, ICMP 30 packets: 0% loss, min 83 ms, avg 134 ms, max 262 ms",
+  "payload_bytes_per_direction": 131072,
+  "requests_per_concurrency": 100,
+  "delivered_configuration": {
+    "stream_window_bytes": 131072,
+    "connection_window_bytes": 4194304,
+    "runs": [
+      {"concurrency": 1, "successes": 100, "megabit_s": 3.36, "p95_ms": 923.9, "errors": 0},
+      {"concurrency": 4, "successes": 100, "megabit_s": 5.32, "p95_ms": 2313.7, "errors": 0},
+      {"concurrency": 16, "successes": 96, "megabit_s": 18.21, "p95_ms": 3066.5, "errors": 4}
+    ]
+  },
+  "experiment_larger_windows_not_adopted": {
+    "stream_window_bytes": 1048576,
+    "connection_window_bytes": 33554432,
+    "runs": [
+      [{"concurrency": 1, "successes": 100, "megabit_s": 2.93, "p95_ms": 1096.1, "errors": 0},
+       {"concurrency": 4, "successes": 100, "megabit_s": 4.83, "p95_ms": 2638.3, "errors": 0},
+       {"concurrency": 16, "successes": 100, "megabit_s": 45.90, "p95_ms": 1417.5, "errors": 0}],
+      [{"concurrency": 1, "successes": 100, "megabit_s": 3.85, "p95_ms": 849.9, "errors": 0},
+       {"concurrency": 4, "successes": 100, "megabit_s": 11.24, "p95_ms": 1297.2, "errors": 0},
+       {"concurrency": 16, "successes": 98, "megabit_s": 5.00, "p95_ms": 8613.5, "errors": 2}]
+    ]
+  },
+  "raw_https_reference": {
+    "url": "https://xuanhu.rainlei.xyz/demo/assets/project-tour.mp4",
+    "before_load_megabit_s": 17.3,
+    "after_load_megabit_s": [1.2, 1.6],
+    "note": "The same-host HTTPS download collapsed by an order of magnitude after the load runs, so the WAN link, not the tunnel implementation, is the limiting factor; the production instance is likely bandwidth-capped or throttled."
+  },
+  "conclusion": "Public WAN numbers are dominated by the access link and are highly variable. At 16 concurrent streams the delivered configuration reached 18.21 Mbit/s aggregate; a tuned-window trial reached 45.90 Mbit/s once and 5.00 Mbit/s on repeat while raw HTTPS concurrently fell to ~1.5 Mbit/s. Single-stream throughput is consistent with a 128 KiB stream window over a 134 ms RTT. Larger windows are promising for high-BDP links but are not adopted without a stable link and a memory-bound review."
+}

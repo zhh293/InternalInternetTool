@@ -1,0 +1,186 @@
+{
+  "payload_bytes_per_direction": 41943040,
+  "stages": {
+    "before": {
+      "server": {
+        "app": {
+          "memory.heap.used": 16433968,
+          "memory.netty.direct": 262144
+        },
+        "process": {
+          "peak_rss_bytes": 140382208,
+          "rss_bytes": 140382208,
+          "private_bytes": 412737536,
+          "peak_commit_bytes": 412737536
+        }
+      },
+      "client": {
+        "app": {
+          "memory.heap.used": 8359744,
+          "memory.netty.direct": 262144
+        },
+        "process": {
+          "peak_rss_bytes": 136167424,
+          "rss_bytes": 136134656,
+          "private_bytes": 408211456,
+          "peak_commit_bytes": 408281088
+        }
+      }
+    },
+    "upload_paused": {
+      "server": {
+        "app": {
+          "active.tcp": 1,
+          "bindings": 2,
+          "flow.ready.tcp": 1,
+          "opening": 0,
+          "sessions": 1,
+          "tcp.bytes.download2": 16384,
+          "tcp.bytes.upload1": 16384,
+          "tcp.pause.nanos.upload1": 16413400,
+          "tcp.pause.upload1": 10,
+          "tcp.paused.upload1": 1,
+          "tcp.peak": 32768,
+          "memory.heap.used": 27376976,
+          "memory.netty.direct": 1179648
+        },
+        "process": {
+          "peak_rss_bytes": 141451264,
+          "rss_bytes": 141451264,
+          "private_bytes": 413736960,
+          "peak_commit_bytes": 413810688
+        }
+      },
+      "client": {
+        "app": {
+          "active.tcp": 1,
+          "flow.ready.tcp": 1,
+          "opening": 0,
+          "sessions": 1,
+          "tcp.bytes.download1": 16384,
+          "tcp.bytes.upload2": 70752,
+          "tcp.pause.upload2": 1,
+          "tcp.paused.upload2": 1,
+          "tcp.peak": 87136,
+          "memory.heap.used": 21184256,
+          "memory.netty.direct": 1048576
+        },
+        "process": {
+          "peak_rss_bytes": 138362880,
+          "rss_bytes": 138362880,
+          "private_bytes": 410533888,
+          "peak_commit_bytes": 410533888
+        }
+      }
+    },
+    "download_paused": {
+      "server": {
+        "app": {
+          "active.tcp": 1,
+          "bindings": 2,
+          "flow.close.tcp_fin": 2,
+          "flow.ready.tcp": 3,
+          "opening": 0,
+          "sessions": 1,
+          "tcp.bytes.download2": 68880,
+          "tcp.bytes.upload1": 16384,
+          "tcp.pause.download2": 1,
+          "tcp.pause.nanos.upload1": 1283576800,
+          "tcp.pause.upload1": 1072,
+          "tcp.paused.download2": 1,
+          "tcp.paused.upload1": 0,
+          "tcp.peak": 97000,
+          "memory.heap.used": 98876664,
+          "memory.netty.direct": 1179648
+        },
+        "process": {
+          "peak_rss_bytes": 282865664,
+          "rss_bytes": 280195072,
+          "private_bytes": 429920256,
+          "peak_commit_bytes": 432615424
+        }
+      },
+      "client": {
+        "app": {
+          "active.tcp": 1,
+          "flow.close.tcp_fin": 2,
+          "flow.ready.tcp": 3,
+          "opening": 0,
+          "sessions": 1,
+          "tcp.bytes.download1": 16384,
+          "tcp.bytes.upload2": 16384,
+          "tcp.pause.download1": 11,
+          "tcp.pause.nanos.download1": 18294100,
+          "tcp.pause.nanos.upload2": 324385400,
+          "tcp.pause.upload2": 3,
+          "tcp.paused.download1": 1,
+          "tcp.paused.upload2": 0,
+          "tcp.peak": 119904,
+          "memory.heap.used": 145738840,
+          "memory.netty.direct": 1572864
+        },
+        "process": {
+          "peak_rss_bytes": 288645120,
+          "rss_bytes": 259301376,
+          "private_bytes": 409833472,
+          "peak_commit_bytes": 443297792
+        }
+      }
+    },
+    "after": {
+      "server": {
+        "app": {
+          "active.tcp": 0,
+          "bindings": 2,
+          "flow.close.tcp_fin": 4,
+          "flow.ready.tcp": 4,
+          "opening": 0,
+          "sessions": 1,
+          "tcp.bytes.download2": 0,
+          "tcp.bytes.upload1": 0,
+          "tcp.pause.download2": 2,
+          "tcp.pause.nanos.download2": 164826900,
+          "tcp.pause.nanos.upload1": 1283576800,
+          "tcp.pause.upload1": 1072,
+          "tcp.paused.download2": 0,
+          "tcp.paused.upload1": 0,
+          "tcp.peak": 118032,
+          "memory.heap.used": 38651464,
+          "memory.netty.direct": 1179648
+        },
+        "process": {
+          "peak_rss_bytes": 318066688,
+          "rss_bytes": 260026368,
+          "private_bytes": 411021312,
+          "peak_commit_bytes": 467079168
+        }
+      },
+      "client": {
+        "app": {
+          "active.tcp": 0,
+          "flow.close.tcp_fin": 4,
+          "flow.ready.tcp": 4,
+          "opening": 0,
+          "sessions": 1,
+          "tcp.bytes.download1": 0,
+          "tcp.bytes.upload2": 0,
+          "tcp.pause.download1": 999,
+          "tcp.pause.nanos.download1": 997839300,
+          "tcp.pause.nanos.upload2": 324385400,
+          "tcp.pause.upload2": 3,
+          "tcp.paused.download1": 0,
+          "tcp.paused.upload2": 0,
+          "tcp.peak": 119904,
+          "memory.heap.used": 18541992,
+          "memory.netty.direct": 1572864
+        },
+        "process": {
+          "peak_rss_bytes": 288645120,
+          "rss_bytes": 277299200,
+          "private_bytes": 425639936,
+          "peak_commit_bytes": 443297792
+        }
+      }
+    }
+  }
+}

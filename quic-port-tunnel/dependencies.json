@@ -1,0 +1,70 @@
+[
+    {
+        "path":  "com/fasterxml/jackson/core/jackson-annotations/2.21/jackson-annotations-2.21.jar",
+        "sha256":  "53ca085f4a150f703f49e1aabd935bd03b43e1ea3d55d135438292af22cef56b"
+    },
+    {
+        "path":  "com/fasterxml/jackson/core/jackson-core/2.21.4/jackson-core-2.21.4.jar",
+        "sha256":  "4b40a06396f239f8de2da57419adde6e94e5edc18a2171d471ea05eeed4e5c2d"
+    },
+    {
+        "path":  "com/fasterxml/jackson/core/jackson-databind/2.21.4/jackson-databind-2.21.4.jar",
+        "sha256":  "3888e9e69ab66fbacaacc9aea0e9ffbf15368288e4aca468b024dba11c09fbf9"
+    },
+    {
+        "path":  "io/netty/netty-buffer/4.2.18.Final/netty-buffer-4.2.18.Final.jar",
+        "sha256":  "fdf236d2b76aa9710684401fdad7dff9dec56e43da5d39172c9a55ba5f14b360"
+    },
+    {
+        "path":  "io/netty/netty-codec-base/4.2.18.Final/netty-codec-base-4.2.18.Final.jar",
+        "sha256":  "7e4612bead7ba88ac6f7908fa722f90ad6835ea96505c9e40b2f93686c1f61f3"
+    },
+    {
+        "path":  "io/netty/netty-codec-classes-quic/4.2.18.Final/netty-codec-classes-quic-4.2.18.Final.jar",
+        "sha256":  "d1c4c4327fde2bf6ec773b070344907a7a4844f1843528ae917905e2c3547478"
+    },
+    {
+        "path":  "io/netty/netty-codec-native-quic/4.2.18.Final/netty-codec-native-quic-4.2.18.Final-linux-aarch_64.jar",
+        "sha256":  "df4d14edc1f6e03b27ba63ed8a72687b23c021cae2979c5ab76ef46e9af9fa38"
+    },
+    {
+        "path":  "io/netty/netty-codec-native-quic/4.2.18.Final/netty-codec-native-quic-4.2.18.Final-linux-x86_64.jar",
+        "sha256":  "45952dcfa200317add275fbbedf32967cb3e5528fc84a5d2b7ccc4439e8d3f88"
+    },
+    {
+        "path":  "io/netty/netty-codec-native-quic/4.2.18.Final/netty-codec-native-quic-4.2.18.Final-osx-aarch_64.jar",
+        "sha256":  "f99bd674139c0e70d82aee64911047a7bd69e5a8fb7c28fc828e1076490a9471"
+    },
+    {
+        "path":  "io/netty/netty-codec-native-quic/4.2.18.Final/netty-codec-native-quic-4.2.18.Final-osx-x86_64.jar",
+        "sha256":  "827c871846eab219e222d24af19c3b713549a51ecbc6769c70ec118eea03eefc"
+    },
+    {
+        "path":  "io/netty/netty-codec-native-quic/4.2.18.Final/netty-codec-native-quic-4.2.18.Final-windows-x86_64.jar",
+        "sha256":  "149bdc03262c145ab509a6464d27be4f32fa5a02723d178e1f2c445766f5102f"
+    },
+    {
+        "path":  "io/netty/netty-common/4.2.18.Final/netty-common-4.2.18.Final.jar",
+        "sha256":  "5d97cae5669685872339698efe13f74fe3cdb2dccdb36963b2352bd95acf7070"
+    },
+    {
+        "path":  "io/netty/netty-handler/4.2.18.Final/netty-handler-4.2.18.Final.jar",
+        "sha256":  "6d5a08d9dd6d7d0211202e22dbb1629b23a62550335c7e80892da1d4cb115540"
+    },
+    {
+        "path":  "io/netty/netty-resolver/4.2.18.Final/netty-resolver-4.2.18.Final.jar",
+        "sha256":  "68373ec544cf769ba17bf2ef455166d98f2c260dff536edf35ef57067a9c155f"
+    },
+    {
+        "path":  "io/netty/netty-transport/4.2.18.Final/netty-transport-4.2.18.Final.jar",
+        "sha256":  "eac4f12068db4489e60c6520fad663e5d872f0436a7c641aa9e08db649947863"
+    },
+    {
+        "path":  "io/netty/netty-transport-native-unix-common/4.2.18.Final/netty-transport-native-unix-common-4.2.18.Final.jar",
+        "sha256":  "cada7023d09136af128511ca94421d69dc84d0f1f64c9e1f127a1271bb62932a"
+    },
+    {
+        "path":  "org/yaml/snakeyaml/2.6/snakeyaml-2.6.jar",
+        "sha256":  "c8f7a98e7394adda02f6317249710e4d1b4c7a25aa8c7eace0c2eea52eb8bf85"
+    }
+]
