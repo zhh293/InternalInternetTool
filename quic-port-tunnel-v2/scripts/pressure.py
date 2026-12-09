@@ -96,7 +96,7 @@ def another_flow(port):
         assert recv_exact(other, 2) == b"ok"
 
 
-def run(fixture, public, server_log, client_log, pids):
+def run(fixture, public, server_log, client_log, pids, isolated=True):
     stages = {}
 
     def snapshot(label):
@@ -122,7 +122,8 @@ def run(fixture, public, server_log, client_log, pids):
                 wait_pressure(lambda: paused(client_log, "upload2"), lambda: paused(server_log, "upload1"))
                 if future.done():
                     future.result()
-                another_flow(public)
+                if isolated:
+                    another_flow(public)
                 snapshot("upload_paused")
             finally:
                 fixture.resume_upload.set()
@@ -134,7 +135,8 @@ def run(fixture, public, server_log, client_log, pids):
     with visit(public, b"D") as download:
         assert fixture.download_started.wait(5)
         wait_pressure(lambda: paused(server_log, "download2"), lambda: paused(client_log, "download1"))
-        another_flow(public)
+        if isolated:
+            another_flow(public)
         snapshot("download_paused")
         assert digest_until_fin(download) == DIGEST
         download.shutdown(socket.SHUT_WR)

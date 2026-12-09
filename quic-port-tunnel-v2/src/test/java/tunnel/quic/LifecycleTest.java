@@ -1,10 +1,6 @@
 package tunnel.quic;
 
-import io.netty.channel.Channel;
-import io.netty.channel.ChannelInitializer;
-import io.netty.handler.codec.quic.QuicChannel;
-import io.netty.handler.codec.quic.QuicStreamChannel;
-import io.netty.util.AttributeKey;
+import io.netty.channel.ChannelFuture;
 import tunnel.quic.bootstrap.Runtime;
 import tunnel.quic.bootstrap.Settings;
 import tunnel.quic.client.session.ClientSession;
@@ -12,8 +8,8 @@ import tunnel.quic.core.spi.Invoker;
 import tunnel.quic.server.binding.BindingRegistry;
 import tunnel.quic.server.session.ServerSession;
 import tunnel.quic.server.session.SessionRegistry;
-import tunnel.quic.transport.quic.NettyServer;
-import tunnel.quic.transport.quic.Tls;
+import tunnel.quic.transport.TunnelServer;
+import tunnel.quic.transport.TunnelTransports;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -28,8 +24,6 @@ import java.util.concurrent.TimeUnit;
 
 /** T07 集成：优雅停止排空、新会话重占端口、服务端清理归零。 */
 public final class LifecycleTest {
-    private static final AttributeKey<ServerSession> SESSION = AttributeKey.valueOf(LifecycleTest.class, "session");
-
     private LifecycleTest() {
     }
 
@@ -140,33 +134,23 @@ public final class LifecycleTest {
         final Runtime runtime;
         final SessionRegistry registry;
         final BindingRegistry bindings;
-        final NettyServer netty;
-        final Channel listen;
+        final TunnelServer transport;
+        final ChannelFuture listen;
 
         TestServer(Settings.Server config) throws Exception {
             runtime = new Runtime();
-            Tls.KeyContext identity = Tls.server(config.identity);
             registry = new SessionRegistry();
             bindings = new BindingRegistry(config.bindAddress, runtime, config.limits);
             Invoker invoker = new Invoker(config.limits.filters);
-            netty = new NettyServer(runtime, identity.context, config.limits);
-            listen = netty.listen(config.endpoint,
-                    new ChannelInitializer<QuicChannel>() {
-                        @Override
-                        protected void initChannel(QuicChannel channel) {
-                            ServerSession session = new ServerSession(runtime, config, bindings, registry, invoker, channel);
-                            channel.attr(SESSION).set(session);
-                            session.install();
-                        }
-                    },
-                    new ChannelInitializer<QuicStreamChannel>() {
-                        @Override
-                        protected void initChannel(QuicStreamChannel stream) {
-                            ServerSession session = stream.parent().attr(SESSION).get();
-                            if (session == null) stream.shutdown(1).addListener(ignored -> stream.close());
-                            else session.onStream(stream);
-                        }
-                    }).sync().channel();
+            transport = TunnelTransports.server(config, runtime);
+            listen = transport.listen(config.endpoint, connection -> {
+                ServerSession session = new ServerSession(runtime, config, bindings, registry, invoker, connection);
+                connection.streamHandler(session::onStream);
+                connection.datagramHandler(session::onDatagram);
+                connection.closeHandler(cause -> session.close(
+                        cause == null ? "transport_closed" : "transport_error"));
+            });
+            listen.sync();
         }
 
         String metrics() {
@@ -183,7 +167,7 @@ public final class LifecycleTest {
             long end = System.currentTimeMillis() + 5000;
             try {
                 while (registry.size() > 0 && System.currentTimeMillis() < end) Thread.sleep(20);
-                listen.close().sync();
+                transport.close();
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
             }

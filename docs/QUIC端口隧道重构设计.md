@@ -429,3 +429,18 @@ TCP 的写路径确实也是 `ChannelOutboundBuffer → 内核`，但内核还�
 - 多连接、服务端 `ioThreads=2`、`tcpChunk=64K` 在 WAN RTT 下只有约 5–7% 的边际收益。
 
 结论：回环/LAN 大 MTU 下 QUIC 可与 TCP 持平略优；WAN MTU 干净链路上 TCP 仍更快；丢包链路下 QUIC 明显更好。协议选择应基于链路质量，而不是单一吞吐数字。完整数据见 `../quic-port-tunnel-v2/evidence/wan-comparison.md`。
+
+
+## 附录：传输抽象需求原文（2026-12-09）
+
+### 需求一：双传输模式与接口抽象
+
+```text
+然后关于你这个长连接同时支持tcp/tls和quic/tls这两种模式，通过参数可以直接选择并且切换，我想的是这样子的，当然可以实现，而且应该可以很优美的实现，首先就是我们当前服务端和客户端都是invoker，哦，客户端现在应该是一个clientpool，然后创建多个invoker，invoker末端要么是nettyclient，要么是nettyserver，这个client和server我觉得可以支持spi加载，或者通过策略模式根据参数来选择创建不同的实现类，相当于把BettyClient和server抽象成一个传输接口，专门负责管理传输数据的，然后我们再具体实现这旧版tcp和这个新版quic的client和server，client方面的话，继续保留clientpool，就是http2那种模式呗，也是用dispatchhandler来streamid创建并且建立和MUX的映射，然后通过stream通道写回，server端同理，类似http2的基于tcp协议来书写，多个eventloop来处理，建连过程是一样的，根据端口找到clientid，找到session，然后session创建流并且建立streamid和访客的映射，数据返回之后stream通道的处理器可以通过streamid找到访客，直接使用访客通道写回数据。总的来说就是两种实现的流程和套路是一模一样的，但是有个问题需要注意，那就是原先session类，MUX，访客类中的那些quicstream也好quicchannel也好，这些不再适配tcp的http2模式了，需要把这些紧紧贴合quic的东西也抽取出来，弄成一个通用接口，然后到时候统一用这个接口作为通道类型，这个在双方启动的时候也可以通过策略模式根据参数来选择赋值，就看你是想选择spi加载还是策略模式了，你说呢
+```
+
+### 需求二：TunnelChannel/TunnelConnection 与实施顺序
+
+```text
+是这样子的，把streamchannel抽象成tunnelchannel，quicchannel抽象成tunnelconnection，Nettyclient和nettyserver分别抽象成不同的接口即可，不要用transport直接全部涵盖了，tcp/tls这一块反正就是tcp+内部多条流结构，streamid区分数据归属，不一定非要严格遵守http2的规范，策略和工厂模式就够用了，然后先把我们这两段提示词都添加到那个文档的末尾，然后就先接口化QUIC，跑通测试，再加TCP/TLS吧，完成之后再跟我说话，开始吧
+```

@@ -282,6 +282,24 @@ EventLoop 内部按叶子帧归类：
 
 因此：QUIC 调优在回环/LAN 大 MTU 下可以追平/略优；在 WAN MTU 且无丢包时旧版 TCP 仍更快；在丢包链路下 QUIC 更好。协议选择取决于链路质量。
 
+### 4.12 TCP/TLS 传输与旧版 0.4.1 的本机回环对照
+
+为验证 `transport: tcp` 不只是功能等价，增加了与旧版 `legacy-tunnel-0.4.1.jar` 的同机对照。两边都使用 128 KiB 长度前缀回显、每次请求新建访客连接；服务端、客户端、Python 回显端和压测端共享本机 Windows 回环，没有注入时延或丢包。每组 300 请求重复 3 次合并统计（每格 900 样本），原始数据见 [tcp-vs-legacy-local-final.json](tcp-vs-legacy-local-final.json)。旧版默认 `muxPoolSize=1`；新版单连接对应一格，另测 `connections=2`。
+
+| 实现 | 并发 | 成功 | 吞吐 Mbps | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 旧版 0.4.1 TLS/TCP | 1 | 900/900 | 91.8 | 18.17 | 25.44 |
+| 旧版 0.4.1 TLS/TCP | 16 | 900/900 | 1144.3 | 34.63 | 48.74 |
+| 旧版 0.4.1 TLS/TCP | 32 | 900/900 | 1447.9 | 52.95 | 67.61 |
+| 新版 TCP/TLS，`connections=1` | 1 | 900/900 | 123.8 | 17.67 | 27.18 |
+| 新版 TCP/TLS，`connections=1` | 16 | 900/900 | 1227.3 | 33.75 | 36.88 |
+| 新版 TCP/TLS，`connections=1` | 32 | 900/900 | 1226.4 | 64.32 | 69.21 |
+| 新版 TCP/TLS，`connections=2` | 1 | 900/900 | 113.6 | 16.68 | 23.58 |
+| 新版 TCP/TLS，`connections=2` | 16 | 900/900 | 1416.5 | 28.85 | 33.33 |
+| 新版 TCP/TLS，`connections=2` | 32 | 900/900 | 1632.2 | 47.66 | 51.60 |
+
+结论：单连接时新版在 1/16 并发与旧版持平或略高，32 并发低约 15%；`connections=2` 时 16/32 并发分别高约 24%/13%，p95 也更低。所有格均为 0 错误。对照旧版工作连接使用 2 MiB/8 MiB 写水位和 256 KiB/1 MiB 本地连接水位，新版 TCP/TLS 也采用同一量级，并把头与数据合成一次写、合并同一 EventLoop 轮次内的 flush。该结果只代表 Windows 本机回环；2 vCPU Linux 远端和公网 WAN 的 TCP 模式对照尚未执行，不能把本表当成跨机容量承诺。
+
 ## 5. 已知限制
 
 - `DatagramAdmission` 通过反射读取 pinned Netty 4.2.18 的 native quiche 连接字段，因为该版本默认 DATAGRAM 写 promise 在发送队列满时可能报成功。升级 Netty 必须重新验证。

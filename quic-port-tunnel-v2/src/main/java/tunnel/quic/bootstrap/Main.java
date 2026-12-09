@@ -2,18 +2,14 @@ package tunnel.quic.bootstrap;
 
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.buffer.ByteBufAllocatorMetricProvider;
-import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
-import io.netty.channel.ChannelInitializer;
-import io.netty.handler.codec.quic.QuicChannel;
-import io.netty.handler.codec.quic.QuicStreamChannel;
-import io.netty.util.AttributeKey;
 import tunnel.quic.client.session.ClientPool;
 import tunnel.quic.core.spi.Invoker;
 import tunnel.quic.server.binding.BindingRegistry;
 import tunnel.quic.server.session.ServerSession;
 import tunnel.quic.server.session.SessionRegistry;
-import tunnel.quic.transport.quic.NettyServer;
+import tunnel.quic.transport.TunnelServer;
+import tunnel.quic.transport.TunnelTransports;
 import tunnel.quic.transport.quic.Tls;
 
 import java.nio.file.Files;
@@ -28,8 +24,6 @@ import java.util.concurrent.TimeoutException;
 
 /** 启动入口：读取配置、装配 SPI/EventLoop/业务池/时间轮。R01 */
 public final class Main {
-    private static final AttributeKey<ServerSession> SESSION = AttributeKey.valueOf(Main.class, "server-session");
-
     private Main() {
     }
 
@@ -56,37 +50,26 @@ public final class Main {
     }
 
     private static void runServer(Settings.Server config, Runtime runtime) throws Exception {
-        Tls.KeyContext identity = Tls.server(config.identity);
         SessionRegistry registry = new SessionRegistry(config.limits.sessionsPerClient);
         BindingRegistry bindings = new BindingRegistry(config.bindAddress, runtime, config.limits);
         Invoker invoker = new Invoker(config.limits.filters);
-        NettyServer netty = new NettyServer(runtime, identity.context, config.limits);
+        TunnelServer transport = TunnelTransports.server(config, runtime);
         CompletableFuture<ChannelFuture> started = new CompletableFuture<>();
         runtime.submit(() -> invoker.invoke(
                 new Invoker.Context(Invoker.Operation.LISTEN, config.endpoint.toString(), null, null),
                 () -> {
-                    ChannelFuture future = netty.listen(config.endpoint,
-                            new ChannelInitializer<QuicChannel>() {
-                                @Override
-                                protected void initChannel(QuicChannel channel) {
-                                    if (registry.size() >= config.limits.maxClients) {
-                                        channel.close();
-                                        return;
-                                    }
-                                    ServerSession session = new ServerSession(runtime, config, bindings, registry,
-                                            invoker, channel);
-                                    channel.attr(SESSION).set(session);
-                                    session.install();
-                                }
-                            },
-                            new ChannelInitializer<QuicStreamChannel>() {
-                                @Override
-                                protected void initChannel(QuicStreamChannel stream) {
-                                    ServerSession session = stream.parent().attr(SESSION).get();
-                                    if (session == null) stream.shutdown(1).addListener(ignored -> stream.close());
-                                    else session.onStream(stream);
-                                }
-                            });
+                    ChannelFuture future = transport.listen(config.endpoint, connection -> {
+                        if (registry.size() >= config.limits.maxClients) {
+                            connection.close();
+                            return;
+                        }
+                        ServerSession session = new ServerSession(runtime, config, bindings, registry,
+                                invoker, connection);
+                        connection.streamHandler(session::onStream);
+                        connection.datagramHandler(session::onDatagram);
+                        connection.closeHandler(cause -> session.close(
+                                cause == null ? "transport_closed" : "transport_error"));
+                    });
                     return tunnel.quic.transport.quic.NettyFutures.complete(future, () -> future);
                 }
         ).whenComplete((future, error) -> {
@@ -103,7 +86,7 @@ public final class Main {
                 for (ServerSession session : registry.snapshot()) session.drain();
                 long end = System.currentTimeMillis() + config.limits.drainMillis + 1000L;
                 while (registry.size() > 0 && System.currentTimeMillis() < end) Thread.sleep(20);
-                listen.channel().close().sync();
+                transport.close();
                 System.out.println("metrics " + runtime.metrics.snapshot() + memory());
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();

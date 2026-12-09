@@ -211,12 +211,18 @@ def main():
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--timeout", type=float, default=DEFAULT_REQUEST_TIMEOUT,
                         help="hard per-request deadline in seconds")
+    parser.add_argument("--server-io", type=int, default=0,
+                        help="server ioThreads for the new implementation; 0 keeps the config default")
+    parser.add_argument("--tcp-chunk", type=int, default=0,
+                        help="tcpChunk for the new implementation; 0 keeps the config default")
     parser.add_argument("--skip-legacy", action="store_true")
     args = parser.parse_args()
     if args.requests <= 0 or args.payload_kib <= 0 or min(args.concurrency) <= 0 or args.repeats <= 0:
         parser.error("requests, payload, concurrency and repeats must be positive")
     if args.timeout <= 0:
         parser.error("timeout must be positive")
+    if args.server_io < 0 or args.tcp_chunk < 0:
+        parser.error("server-io and tcp-chunk must not be negative")
     if min(args.connections) <= 0 or max(args.connections) > 32:
         parser.error("connections must be within 1..32")
     if not args.skip_legacy and hashlib.sha256(BASELINE.read_bytes()).hexdigest() != BASELINE_SHA256:
@@ -226,7 +232,8 @@ def main():
     print(f"Artifacts: {run}", flush=True)
     setup_identity(run)
     payload = (bytes(range(256)) * 4) * args.payload_kib
-    report = {"legacy_sha256": BASELINE_SHA256, "host": platform.platform(),
+    report = {"legacy_sha256": BASELINE_SHA256, "transport": os.environ.get("TUNNEL_TRANSPORT", "quic"),
+              "host": platform.platform(),
               "logical_cpus": os.cpu_count(),
               "paths": "same host loopback, no injected delay or loss",
               "scenario": "plain TCP length-prefixed echo, new visitor connection per request",
@@ -259,11 +266,20 @@ def main():
                     yaml = yaml[:start] + yaml[end:]
                     if count > 1:
                         yaml = yaml.replace("  clientId: office", f"  clientId: office\n  connections: {count}")
+                    if args.tcp_chunk:
+                        yaml = yaml.replace("limits:\n", f"limits:\n  tcpChunk: {args.tcp_chunk}\n", 1)
                     config.write_text(yaml, encoding="ascii")
                     server_cfg = run / "server.yml"
                     yaml = server_cfg.read_text(encoding="ascii")
+                    extra = ""
                     if count > 1:
-                        yaml = yaml.replace("limits:\n", f"limits:\n  sessionsPerClient: {count}\n", 1)
+                        extra += f"  sessionsPerClient: {count}\n"
+                    if args.server_io:
+                        extra += f"  ioThreads: {args.server_io}\n"
+                    if args.tcp_chunk:
+                        extra += f"  tcpChunk: {args.tcp_chunk}\n"
+                    if extra:
+                        yaml = yaml.replace("limits:\n", "limits:\n" + extra, 1)
                     server_cfg.write_text(yaml, encoding="ascii")
                     server_log = run / f"{name}-server.log"
                     server_cm = process("server", server_cfg, server_log, benchmark=True)

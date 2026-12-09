@@ -28,6 +28,7 @@ public final class NettyServer {
     private final Runtime runtime;
     private final QuicSslContext tls;
     private final Settings.Limits limits;
+    private final List<ChannelFuture> listeners = new ArrayList<>();
 
     public NettyServer(Runtime runtime, QuicSslContext tls, Settings.Limits limits) {
         this.runtime = runtime;
@@ -60,6 +61,7 @@ public final class NettyServer {
             binds.add(bootstrap.bind(endpoint));
         }
         for (ChannelFuture bind : binds) bind.awaitUninterruptibly();
+        listeners.addAll(binds);
         ChannelFuture first = binds.get(0);
         for (ChannelFuture bind : binds) {
             if (!bind.isSuccess()) {
@@ -80,6 +82,17 @@ public final class NettyServer {
                 .tokenHandler(new RetryTokens())
                 .handler(connections)
                 .streamHandler(streams);
+    }
+
+    public Settings.Limits limits() {
+        return limits;
+    }
+
+    public void close() {
+        for (ChannelFuture listener : listeners) {
+            if (listener.channel() != null) listener.channel().close();
+        }
+        listeners.clear();
     }
 
     /** QUIC/UDP datagrams may exceed the configured payload by a small margin. */

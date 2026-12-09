@@ -28,6 +28,7 @@ public final class Codec {
     public static final int MAX_BODY = 65536;
     public static final long MAX_STREAM_ID_VALUE = (1L << 62) - 1;
     public static final String ALPN = "port-tunnel/1";
+    public static final String TCP_ALPN = "port-tunnel/1-tcp";
 
     private static final int MAGIC = 0x5054;
     private static final int VERSION = 1;

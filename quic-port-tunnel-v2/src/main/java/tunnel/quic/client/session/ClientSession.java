@@ -1,18 +1,8 @@
 package tunnel.quic.client.session;
 
-import io.netty.channel.Channel;
-import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandlerContext;
-import io.netty.channel.ChannelInboundHandlerAdapter;
-import io.netty.channel.ChannelInitializer;
 import io.netty.channel.EventLoop;
 import io.netty.channel.SimpleChannelInboundHandler;
-import io.netty.handler.codec.quic.QuicChannel;
-import io.netty.handler.codec.quic.QuicConnectionPathStats;
-import io.netty.handler.codec.quic.QuicDatagramExtensionEvent;
-import io.netty.handler.codec.quic.QuicSslContext;
-import io.netty.handler.codec.quic.QuicStreamChannel;
-import io.netty.handler.codec.quic.QuicStreamType;
 import io.netty.util.Timeout;
 import tunnel.quic.bootstrap.Runtime;
 import tunnel.quic.bootstrap.Settings;
@@ -23,10 +13,11 @@ import tunnel.quic.protocol.Codec;
 import tunnel.quic.protocol.ControlMessage;
 import tunnel.quic.protocol.ErrorCode;
 import tunnel.quic.protocol.MappingSpec;
-import tunnel.quic.transport.quic.NettyClient;
+import tunnel.quic.transport.TunnelChannel;
+import tunnel.quic.transport.TunnelClient;
+import tunnel.quic.transport.TunnelConnection;
+import tunnel.quic.transport.TunnelTransports;
 import tunnel.quic.transport.quic.NettyFutures;
-import tunnel.quic.transport.quic.QuicChannelAdapter;
-import tunnel.quic.transport.quic.Tls;
 
 import javax.net.ssl.SSLHandshakeException;
 import java.util.ArrayList;
@@ -57,18 +48,16 @@ public final class ClientSession {
     private final EventLoop loop;
     private final int link;
     private final Metrics metrics;
-    private final NettyClient netty;
+    private final TunnelClient transport;
     private final Invoker invoker;
     private volatile long generation;
     private volatile State state = State.DISCONNECTED;
 
-    private QuicChannel connection;
-    private Channel socket;
-    private Channel control;
+    private TunnelConnection connection;
+    private TunnelChannel control;
     private DispatchHandler dispatch;
     private MuxPool muxPool;
     private String sessionId;
-    private int datagramLimit;
     private long lastActivity;
     private long pendingPing;
     private long pingSequence;
@@ -81,7 +70,6 @@ public final class ClientSession {
     private boolean draining;
     private boolean failed;
     private boolean closing;
-    private Throwable handshakeFailure;
     private long registerSeq;
     private List<MappingSpec> registerMappings;
     private final CompletableFuture<Void> readyFirst = new CompletableFuture<>();
@@ -98,8 +86,7 @@ public final class ClientSession {
         this.loop = loop;
         this.link = link;
         this.metrics = runtime.metrics;
-        QuicSslContext tls = Tls.client(config.publicKey);
-        this.netty = new NettyClient(runtime, tls, config.limits);
+        this.transport = TunnelTransports.client(config, runtime);
         this.invoker = new Invoker(config.limits.filters);
     }
 
@@ -112,53 +99,26 @@ public final class ClientSession {
         if (stopping || failed || connection != null || retry != null) return;
         final long gen = ++generation;
         retry = null;
-        handshakeFailure = null;
         transition(State.CONNECTING);
         deadline = runtime.after(loop, config.limits.loginMillis, () -> closeGeneration(gen, "connect_timeout"));
         try {
             runtime.submit(() -> invoker.invoke(
                     new Invoker.Context(Invoker.Operation.CONNECT, config.endpoint.toString(), config.id, null),
                     () -> connectTerminal(gen)
-            ).whenComplete((quic, error) -> loop.execute(() -> connected(gen, quic, error))));
+            ).whenComplete((link, error) -> loop.execute(() -> connected(gen, link, error))));
         } catch (RejectedExecutionException error) {
             loop.execute(() -> closeGeneration(gen, "connect_rejected"));
         }
     }
 
-    private CompletionStage<QuicChannel> connectTerminal(long gen) {
+    private CompletionStage<TunnelConnection> connectTerminal(long gen) {
         if (!isCurrent(gen)) return CompletableFuture.failedFuture(new IllegalStateException("expired attempt"));
-        if (socket != null) return connectQuic(gen);
-        ChannelFuture bind = netty.socket(loop);
-        return NettyFutures.complete(bind, bind::channel).thenCompose(channel -> {
-            if (!isCurrent(gen) || stopping) {
-                channel.close();
-                return CompletableFuture.failedFuture(new IllegalStateException("expired socket"));
-            }
-            socket = channel;
-            return connectQuic(gen);
-        });
+        return transport.connect(config.endpoint, loop);
     }
 
-    private CompletionStage<QuicChannel> connectQuic(long gen) {
-        io.netty.util.concurrent.Future<QuicChannel> future = netty.connect(socket, config.endpoint,
-                new ConnectionHandler(gen),
-                new ChannelInitializer<QuicStreamChannel>() {
-                    @Override
-                    protected void initChannel(QuicStreamChannel stream) {
-                        DispatchHandler handler = dispatch;
-                        if (handler == null || !isCurrent(gen) || !acceptsStreams()) {
-                            stream.shutdown(1).addListener(ignored -> stream.close());
-                        } else {
-                            handler.onStream(stream);
-                        }
-                    }
-                });
-        return NettyFutures.complete(future, future::getNow);
-    }
-
-    private void connected(long gen, QuicChannel quic, Throwable error) {
+    private void connected(long gen, TunnelConnection connected, Throwable error) {
         if (gen != generation || stopping) {
-            if (quic != null) quic.close();
+            if (connected != null) connected.close();
             return;
         }
         runtime.cancel(deadline);
@@ -167,40 +127,39 @@ public final class ClientSession {
             failOrRetry(gen, error);
             return;
         }
-        connection = quic;
+        connection = connected;
+        connected.streamHandler(stream -> {
+            DispatchHandler handler = dispatch;
+            if (handler == null || !isCurrent(gen) || !acceptsStreams()) {
+                stream.shutdown(1).addListener(ignored -> stream.close());
+            } else {
+                handler.onStream(stream);
+            }
+        });
+        connected.datagramHandler((streamId, payload) -> {
+            DispatchHandler handler = dispatch;
+            if (handler == null || !isCurrent(gen)) {
+                payload.release();
+            } else {
+                handler.onDatagram(streamId, payload);
+            }
+        });
+        connected.closeHandler(cause -> loop.execute(() ->
+                closeGeneration(gen, cause == null ? "transport_closed" : "transport_error")));
         transition(State.AUTHENTICATING);
         lastActivity = System.nanoTime();
-        pathStats();
-        quic.createStream(QuicStreamType.BIDIRECTIONAL, new ChannelInitializer<QuicStreamChannel>() {
-            @Override
-            protected void initChannel(QuicStreamChannel stream) {
-                QuicChannelAdapter.stream(stream, config.limits, true);
+        connected.pathStats();
+        connected.openStream().whenComplete((stream, failure) -> loop.execute(() -> {
+            if (failure != null) {
+                closeGeneration(gen, "control_stream_limit");
+            } else if (!isCurrent(gen) || stopping) {
+                stream.close();
+            } else {
                 control = stream;
                 installControl(gen);
-            }
-        }).addListener(done -> {
-            if (!done.isSuccess()) {
-                closeGeneration(gen, "control_stream_limit");
-            } else if (isCurrent(gen) && !stopping) {
                 Codec.send(control, ControlMessage.login(config.id, config.credential));
             }
-        });
-    }
-
-    private void pathStats() {
-        long interval = Long.getLong("tunnel.pathstats.ms", 0L);
-        if (interval <= 0 || connection == null) return;
-        connection.collectPathStats(0).addListener(done -> {
-            if (done.isSuccess()) {
-                QuicConnectionPathStats stats = (QuicConnectionPathStats) done.getNow();
-                System.out.println("pathstats role=client rtt=" + stats.rtt()
-                        + " cwnd=" + stats.cwnd() + " delivery=" + stats.deliveryRate()
-                        + " sent=" + stats.sent() + " recv=" + stats.recv()
-                        + " lost=" + stats.lost() + " retrans=" + stats.retrans()
-                        + " pmtu=" + stats.pmtu());
-            }
-            if (connection != null) runtime.after(loop, interval, this::pathStats);
-        });
+        }));
     }
 
     private void installControl(long gen) {
@@ -243,11 +202,9 @@ public final class ClientSession {
         }
         if (state == State.AUTHENTICATING && message.type == ControlMessage.Type.LOGIN_OK) {
             sessionId = message.sessionId;
-            if (!message.datagram) datagramLimit = 0;
             transition(State.REGISTERING);
             muxPool = new MuxPool(this);
             dispatch = new DispatchHandler(this, gen, muxPool);
-            connection.pipeline().addLast(dispatch);
             scheduleHeartbeat(gen);
             register(gen);
             return;
@@ -347,10 +304,8 @@ public final class ClientSession {
         if (pool != null) pool.closeAll(reason);
         if (control != null) control.close();
         if (connection != null) connection.close();
-        if (socket != null) socket.close();
         control = null;
         connection = null;
-        socket = null;
         sessionId = null;
         closing = false;
         if (stopping) {
@@ -447,7 +402,7 @@ public final class ClientSession {
         return config.limits;
     }
 
-    public QuicChannel connection() {
+    public TunnelConnection connection() {
         return connection;
     }
 
@@ -456,11 +411,7 @@ public final class ClientSession {
     }
 
     public int datagramLimit() {
-        return datagramLimit;
-    }
-
-    void datagramLimit(int limit) {
-        datagramLimit = limit;
+        return connection == null ? 0 : connection.datagramLimit();
     }
 
     public boolean draining() {
@@ -485,34 +436,4 @@ public final class ClientSession {
                 + (sessionId == null ? "" : " session=" + sessionId) + " link=" + link);
     }
 
-    private final class ConnectionHandler extends ChannelInboundHandlerAdapter {
-        private final long gen;
-
-        ConnectionHandler(long gen) {
-            this.gen = gen;
-        }
-
-        @Override
-        public void userEventTriggered(ChannelHandlerContext context, Object event) {
-            if (event instanceof QuicDatagramExtensionEvent) {
-                datagramLimit = ((QuicDatagramExtensionEvent) event).maxLength();
-            }
-            context.fireUserEventTriggered(event);
-        }
-
-        @Override
-        public void exceptionCaught(ChannelHandlerContext context, Throwable cause) {
-            if (state == State.CONNECTING && isCurrent(gen)) handshakeFailure = cause;
-            else closeGeneration(gen, "quic_error");
-        }
-
-        @Override
-        public void channelInactive(ChannelHandlerContext context) {
-            if (state == State.CONNECTING && isCurrent(gen) && handshakeFailure != null) {
-                failOrRetry(gen, handshakeFailure);
-            } else {
-                closeGeneration(gen, "quic_closed");
-            }
-        }
-    }
 }

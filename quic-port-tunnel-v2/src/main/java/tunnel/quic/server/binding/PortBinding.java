@@ -10,6 +10,7 @@ import io.netty.channel.ChannelInitializer;
 import io.netty.channel.ChannelOption;
 import io.netty.channel.FixedRecvByteBufAllocator;
 import io.netty.channel.SimpleChannelInboundHandler;
+import io.netty.channel.WriteBufferWaterMark;
 import io.netty.channel.socket.DatagramPacket;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
 import tunnel.quic.bootstrap.Runtime;
@@ -20,7 +21,6 @@ import tunnel.quic.protocol.MappingSpec;
 import tunnel.quic.server.forward.TcpVisitor;
 import tunnel.quic.server.forward.UdpAssociation;
 import tunnel.quic.server.session.ServerSession;
-import tunnel.quic.transport.quic.QuicChannelAdapter;
 import tunnel.quic.transport.quic.UdpSocket;
 
 import java.net.InetAddress;
@@ -163,7 +163,8 @@ public final class PortBinding {
                     .childOption(ChannelOption.TCP_NODELAY, true)
                     .childOption(ChannelOption.SO_SNDBUF, 4 * chunk)
                     .childOption(ChannelOption.SO_RCVBUF, 4 * chunk)
-                    .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, QuicChannelAdapter.waterMark(chunk))
+                    .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK,
+                            new WriteBufferWaterMark(256 * 1024, 1024 * 1024))
                     .childOption(ChannelOption.RCVBUF_ALLOCATOR,
                             new FixedRecvByteBufAllocator(chunk).maxMessagesPerRead(4))
                     .childHandler(new ChannelInitializer<Channel>() {
