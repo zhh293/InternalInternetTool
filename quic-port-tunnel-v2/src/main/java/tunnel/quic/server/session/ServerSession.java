@@ -1,15 +1,8 @@
 package tunnel.quic.server.session;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
-import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.SimpleChannelInboundHandler;
-import io.netty.handler.codec.quic.QuicChannel;
-import io.netty.handler.codec.quic.QuicConnectionPathStats;
-import io.netty.handler.codec.quic.QuicDatagramExtensionEvent;
-import io.netty.handler.codec.quic.QuicStreamChannel;
-import io.netty.util.ReferenceCountUtil;
 import io.netty.util.Timeout;
 import tunnel.quic.bootstrap.Runtime;
 import tunnel.quic.bootstrap.Settings;
@@ -22,9 +15,8 @@ import tunnel.quic.protocol.MappingSpec;
 import tunnel.quic.server.binding.BindingRegistry;
 import tunnel.quic.server.forward.ServerFlow;
 import tunnel.quic.server.forward.UdpAssociation;
-import tunnel.quic.transport.quic.DatagramSender;
-import tunnel.quic.transport.quic.NettyFutures;
-import tunnel.quic.transport.quic.QuicChannelAdapter;
+import tunnel.quic.transport.TunnelChannel;
+import tunnel.quic.transport.TunnelConnection;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -43,7 +35,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * 每个 QUIC 连接一个服务端会话：登录、注册事务、心跳、访客流计数和 DATAGRAM 路由。R01/R03/R07
  */
-public final class ServerSession extends ChannelInboundHandlerAdapter {
+public final class ServerSession {
     private final Runtime runtime;
     private final Settings.Server config;
     private final Settings.Limits limits;
@@ -51,12 +43,12 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
     private final BindingRegistry bindings;
     private final SessionRegistry registry;
     private final Invoker invoker;
-    private final QuicChannel connection;
+    private final TunnelConnection connection;
     private final Map<Long, ServerFlow> flows = new ConcurrentHashMap<>();
     private final Set<ServerFlow> allFlows = ConcurrentHashMap.newKeySet();
     private final Set<Runnable> tcpWaiters = ConcurrentHashMap.newKeySet();
 
-    private Channel control;
+    private TunnelChannel control;
     private String clientId;
     private String sessionId;
     private Settings.Permission permission;
@@ -64,7 +56,6 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
     private boolean registeredOrPending;
     private volatile boolean closed;
     private volatile boolean draining;
-    private volatile int datagramLimit;
     private int tcp;
     private int udp;
     private int opening;
@@ -80,7 +71,7 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
     private Timeout drainDeadline;
 
     public ServerSession(Runtime runtime, Settings.Server config, BindingRegistry bindings,
-                         SessionRegistry registry, Invoker invoker, QuicChannel connection) {
+                         SessionRegistry registry, Invoker invoker, TunnelConnection connection) {
         this.runtime = runtime;
         this.config = config;
         this.limits = config.limits;
@@ -94,33 +85,11 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
         deadline = runtime.after(connection.eventLoop(), limits.loginMillis, () -> close("login_timeout"));
     }
 
-    public void install() {
-        connection.pipeline().addLast(this);
-        pathStats();
-    }
-
-    private void pathStats() {
-        long interval = Long.getLong("tunnel.pathstats.ms", 0L);
-        if (interval <= 0 || closed) return;
-        connection.collectPathStats(0).addListener(done -> {
-            if (done.isSuccess()) {
-                QuicConnectionPathStats stats = (QuicConnectionPathStats) done.getNow();
-                System.out.println("pathstats role=server rtt=" + stats.rtt()
-                        + " cwnd=" + stats.cwnd() + " delivery=" + stats.deliveryRate()
-                        + " sent=" + stats.sent() + " recv=" + stats.recv()
-                        + " lost=" + stats.lost() + " retrans=" + stats.retrans()
-                        + " pmtu=" + stats.pmtu());
-            }
-            if (!closed) runtime.after(connection.eventLoop(), interval, this::pathStats);
-        });
-    }
-
-    public void onStream(QuicStreamChannel stream) {
-        if (closed || control != null || !QuicChannelAdapter.isBidirectional(stream) || stream.streamId() != 0) {
+    public void onStream(TunnelChannel stream) {
+        if (closed || control != null || stream.streamId() != 0) {
             stream.shutdown(1).addListener(ignored -> stream.close());
             return;
         }
-        QuicChannelAdapter.stream(stream, limits, true);
         control = stream;
         stream.pipeline().addLast(new Codec.Decoder(Codec.Scope.CONTROL),
                 new SimpleChannelInboundHandler<ControlMessage>() {
@@ -185,7 +154,7 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
         permission = rule;
         sessionId = UUID.randomUUID().toString();
         authenticated();
-        send(ControlMessage.loginOk(sessionId, datagramLimit > 0));
+        send(ControlMessage.loginOk(sessionId, datagramLimit() > 0));
         System.out.println("session=" + sessionId + " state=AUTHENTICATED client=" + clientId
                     + " thread=" + connection.eventLoop());
     }
@@ -221,7 +190,7 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
                 error(seq, ErrorCode.FORBIDDEN, mapping.id);
                 return;
             }
-            if (mapping.udp() && datagramLimit == 0) {
+            if (mapping.udp() && datagramLimit() == 0) {
                 error(seq, ErrorCode.UNSUPPORTED, mapping.id);
                 return;
             }
@@ -395,35 +364,15 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
         metrics.add("udp.bytes", -bytes);
     }
 
-    public DatagramSender.Result sendDatagram(long streamId, ByteBuf payload) {
-        if (connection == null || closed) return DatagramSender.Result.CLOSED;
-        if (!connection.eventLoop().inEventLoop()) {
-            ByteBuf copy = payload.retainedDuplicate();
-            connection.eventLoop().execute(() -> {
-                try {
-                    if (!closed) DatagramSender.send(connection, streamId, copy, datagramLimit);
-                } finally {
-                    copy.release();
-                }
-            });
-            return DatagramSender.Result.ACCEPTED;
-        }
-        return DatagramSender.send(connection, streamId, payload, datagramLimit);
+    public TunnelConnection.SendResult sendDatagram(long streamId, ByteBuf payload) {
+        if (connection == null || closed) return TunnelConnection.SendResult.CLOSED;
+        return connection.sendDatagram(streamId, payload);
     }
 
-    @Override
-    public void channelRead(ChannelHandlerContext context, Object message) {
-        if (!(message instanceof ByteBuf)) {
-            context.fireChannelRead(message);
-            return;
-        }
-        ByteBuf packet = (ByteBuf) message;
+    /** 数据报按 streamId 路由到对应的 UDP 关联。R06 */
+    public void onDatagram(long streamId, ByteBuf packet) {
         try {
-            if (packet.readableBytes() < 8 || closed) {
-                metrics.count("udp.drop.header");
-                return;
-            }
-            long streamId = packet.readLong();
+            if (closed) return;
             ServerFlow flow = flows.get(streamId);
             if (!(flow instanceof UdpAssociation)) {
                 metrics.count("udp.drop.unknown");
@@ -431,26 +380,8 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
             }
             ((UdpAssociation) flow).receiveDatagram(packet.retainedSlice());
         } finally {
-            ReferenceCountUtil.release(message);
+            packet.release();
         }
-    }
-
-    @Override
-    public void userEventTriggered(ChannelHandlerContext context, Object event) {
-        if (event instanceof QuicDatagramExtensionEvent) {
-            datagramLimit = ((QuicDatagramExtensionEvent) event).maxLength();
-        }
-        context.fireUserEventTriggered(event);
-    }
-
-    @Override
-    public void channelInactive(ChannelHandlerContext context) {
-        close("quic_closed");
-    }
-
-    @Override
-    public void exceptionCaught(ChannelHandlerContext context, Throwable cause) {
-        close("quic_error");
     }
 
     public void drain() {
@@ -476,8 +407,8 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
 
     public void close(String reason) {
         List<ServerFlow> snapshot;
-        Channel controlChannel;
-        QuicChannel connectionChannel;
+        TunnelChannel controlChannel;
+        TunnelConnection connectionChannel;
         synchronized (this) {
             if (closed) return;
             closed = true;
@@ -499,8 +430,13 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
                 + (clientId == null ? "" : " client=" + clientId));
     }
 
-    public QuicChannel connection() {
+    public TunnelConnection connection() {
         return connection;
+    }
+
+    /** 把任务投递回本连接 EventLoop；访客监听线程与连接线程解耦。R09 */
+    public void execute(Runnable task) {
+        connection.eventLoop().execute(task);
     }
 
     public Settings.Limits limits() {
@@ -524,7 +460,7 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
     }
 
     public int datagramLimit() {
-        return datagramLimit;
+        return connection == null ? 0 : connection.datagramLimit();
     }
 
     public boolean closed() {

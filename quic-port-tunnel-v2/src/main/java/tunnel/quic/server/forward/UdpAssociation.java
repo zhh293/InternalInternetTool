@@ -6,8 +6,6 @@ import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.socket.ChannelInputShutdownEvent;
-import io.netty.handler.codec.quic.QuicStreamChannel;
-import io.netty.handler.codec.quic.QuicStreamType;
 import io.netty.util.Timeout;
 import tunnel.quic.bootstrap.Settings;
 import tunnel.quic.protocol.Codec;
@@ -15,8 +13,8 @@ import tunnel.quic.protocol.Open;
 import tunnel.quic.protocol.OpenResult;
 import tunnel.quic.server.binding.PortBinding;
 import tunnel.quic.server.session.ServerSession;
-import tunnel.quic.transport.quic.DatagramSender;
-import tunnel.quic.transport.quic.QuicChannelAdapter;
+import tunnel.quic.transport.TunnelChannel;
+import tunnel.quic.transport.TunnelConnection;
 import tunnel.quic.transport.quic.UdpSocket;
 
 import java.io.IOException;
@@ -29,7 +27,7 @@ public final class UdpAssociation implements ServerFlow {
     private final PortBinding binding;
     private final InetSocketAddress visitor;
     private final Settings.Limits limits;
-    private volatile QuicStreamChannel stream;
+    private volatile TunnelChannel stream;
     private volatile long streamId = -1;
     private volatile boolean ready;
     private volatile boolean closed;
@@ -65,24 +63,28 @@ public final class UdpAssociation implements ServerFlow {
             return;
         }
         openTimer = session.runtime().after(ownerLoop(), limits.openMillis, () -> finish("open_timeout", true));
-        session.connection().createStream(QuicStreamType.BIDIRECTIONAL,
-                new io.netty.channel.ChannelInitializer<QuicStreamChannel>() {
-                    @Override
-                    protected void initChannel(QuicStreamChannel stream) {
-                        QuicChannelAdapter.stream(stream, limits, true);
-                        UdpAssociation.this.stream = stream;
-                        streamId = stream.streamId();
-                        session.attach(UdpAssociation.this, streamId);
-                        decoder = new Codec.Decoder(Codec.Scope.HANDSHAKE);
-                        handshake = new Handshake();
-                        stream.pipeline().addLast(decoder, handshake);
-                    }
-                }).addListener(done -> {
-                    if (!done.isSuccess()) {
-                        finish("stream_limit", true);
-                    } else if (!closed) {
-                        Codec.sendOpen(stream, new Open(stream.streamId(), binding.spec().id, binding.spec().protocol));
-                    }
+        session.connection().openStream().whenComplete((stream, failure) ->
+                session.execute(() -> opened(stream, failure)));
+    }
+
+    private synchronized void opened(TunnelChannel stream, Throwable failure) {
+        if (closed) {
+            if (stream != null) stream.close();
+            return;
+        }
+        if (failure != null) {
+            finish("stream_limit", true);
+            return;
+        }
+        this.stream = stream;
+        streamId = stream.streamId();
+        session.attach(this, streamId);
+        decoder = new Codec.Decoder(Codec.Scope.HANDSHAKE);
+        handshake = new Handshake();
+        stream.pipeline().addLast(decoder, handshake);
+        Codec.sendOpen(stream, new Open(stream.streamId(), binding.spec().id, binding.spec().protocol))
+                .addListener(done -> {
+                    if (!done.isSuccess()) finish("open_write", true);
                 });
     }
 
@@ -124,7 +126,7 @@ public final class UdpAssociation implements ServerFlow {
             }
             if (!session.reserveDatagram(this, bytes)) return;
             try {
-                DatagramSender.Result result = session.sendDatagram(streamId, packet);
+                TunnelConnection.SendResult result = session.sendDatagram(streamId, packet);
                 switch (result) {
                     case ACCEPTED:
                         touch();
@@ -195,7 +197,7 @@ public final class UdpAssociation implements ServerFlow {
         ByteBuf packet = first;
         first = null;
         try {
-            DatagramSender.Result result = session.sendDatagram(streamId, packet);
+            TunnelConnection.SendResult result = session.sendDatagram(streamId, packet);
             switch (result) {
                 case ACCEPTED:
                     touch();

@@ -17,6 +17,7 @@ from udp_pressure import Link, run_udp_pressure
 
 ROOT = Path(__file__).resolve().parent.parent
 HOST = "127.0.0.1"
+TRANSPORT = os.environ.get("TUNNEL_TRANSPORT", "quic").strip().lower()
 TMP = ROOT / "build" / "tmp"
 TMP.mkdir(parents=True, exist_ok=True)
 ENV = dict(os.environ, TMP=str(TMP), TEMP=str(TMP), TMPDIR=str(TMP))
@@ -195,7 +196,8 @@ def setup_identity(run):
 
 def write_config(run, quic, tcp, udp, local_tcp, local_udp):
     (run / "auth.token").write_text(secrets.token_hex(32), encoding="ascii")
-    server = f"""listen: {HOST}:{quic}
+    server = f"""transport: {TRANSPORT}
+listen: {HOST}:{quic}
 bindAddress: {HOST}
 identityFile: identity.p12
 clients:
@@ -208,7 +210,8 @@ limits:
   deadMillis: 1500
   udpIdleMillis: 700
 """
-    client = f"""server:
+    client = f"""transport: {TRANSPORT}
+server:
   endpoint: {HOST}:{quic}
   trustedPublicKeyFile: public.pem
   clientId: office
@@ -437,14 +440,17 @@ def registration_conflicts(run, tcp):
     with process("client", bad, blocked_log):
         await_log(blocked_log, " close=FORBIDDEN")
         port_is_free(tcp)
-    cfg = cfg.replace("  udpIdleMillis: 700", "  udpIdleMillis: 700\n  datagram: false")
-    unsupported = run / "unsupported.yml"
-    unsupported.write_text(cfg, encoding="ascii")
-    log = run / "unsupported.log"
-    with process("client", unsupported, log):
-        await_log(log, " close=UNSUPPORTED")
-        port_is_free(tcp)
-    print("PASS forbidden port and missing DATAGRAM capability reject the entire batch", flush=True)
+    if TRANSPORT == "quic":
+        cfg = cfg.replace("  udpIdleMillis: 700", "  udpIdleMillis: 700\n  datagram: false")
+        unsupported = run / "unsupported.yml"
+        unsupported.write_text(cfg, encoding="ascii")
+        log = run / "unsupported.log"
+        with process("client", unsupported, log):
+            await_log(log, " close=UNSUPPORTED")
+            port_is_free(tcp)
+        print("PASS forbidden port and missing DATAGRAM capability reject the entire batch", flush=True)
+    else:
+        print("PASS forbidden port rejects the entire batch (TCP mux DATAGRAM always available)", flush=True)
 
 
 
@@ -578,40 +584,43 @@ def main():
                 with process("client", stress / "client.yml", stress_client) as stress_client_proc:
                     await_log(stress_client, "client=office state=READY session=")
                     pressure.run(pressure_origin, stress_port, stress_server, stress_client,
-                                 (stress_server_proc.pid, stress_client_proc.pid))
-            blocked = run / "udp-pressure"
-            blocked.mkdir()
-            for name in ("identity.p12", "public.pem"):
-                shutil.copyfile(run / name, blocked / name)
-            public = dual_port(tcp_origin.server_address[1], udp_origin.server_address[1])
-            relay_port = quic_port(public)
-            with Link(relay_port) as link:
-                write_config(blocked, relay_port, public, public,
-                             tcp_origin.server_address[1], udp_origin.server_address[1])
-                client_cfg = blocked / "client.yml"
-                yaml = client_cfg.read_text(encoding="ascii")
-                yaml = yaml.replace(f"endpoint: {HOST}:{relay_port}", f"endpoint: {HOST}:{link.endpoint}")
-                yaml = yaml.replace("udpIdleMillis: 700", "udpIdleMillis: 5000")
-                client_cfg.write_text(yaml, encoding="ascii")
-                server_cfg = blocked / "server.yml"
-                yaml = server_cfg.read_text(encoding="ascii")
-                server_cfg.write_text(yaml.replace("udpIdleMillis: 700", "udpIdleMillis: 5000"), encoding="ascii")
-                udp_server_log = blocked / "server.log"
-                udp_client_log = blocked / "client.log"
-                with process("server", server_cfg, udp_server_log):
-                    await_log(udp_server_log, "server=LISTENING")
-                    with process("client", client_cfg, udp_client_log):
-                        await_log(udp_client_log, "client=office state=READY session=")
-                        run_udp_pressure(link, public, udp_server_log, await_log)
-                        link.block_to_client.set()
-                        try:
-                            await_log(udp_client_log, " close=heartbeat_timeout")
-                        finally:
-                            link.block_to_client.clear()
-                        await_log(udp_client_log, "client=office state=READY session=", count=2)
-                        tcp_call(public, b"after network interruption")
-                        print("PASS QUIC link interruption, heartbeat timeout and fresh session", flush=True)
-            for test in ("IntegrationTest", "LifecycleTest"):
+                                 (stress_server_proc.pid, stress_client_proc.pid),
+                                 isolated=TRANSPORT == "quic")
+            if TRANSPORT == "quic":
+                blocked = run / "udp-pressure"
+                blocked.mkdir()
+                for name in ("identity.p12", "public.pem"):
+                    shutil.copyfile(run / name, blocked / name)
+                public = dual_port(tcp_origin.server_address[1], udp_origin.server_address[1])
+                relay_port = quic_port(public)
+                with Link(relay_port) as link:
+                    write_config(blocked, relay_port, public, public,
+                                 tcp_origin.server_address[1], udp_origin.server_address[1])
+                    client_cfg = blocked / "client.yml"
+                    yaml = client_cfg.read_text(encoding="ascii")
+                    yaml = yaml.replace(f"endpoint: {HOST}:{relay_port}", f"endpoint: {HOST}:{link.endpoint}")
+                    yaml = yaml.replace("udpIdleMillis: 700", "udpIdleMillis: 5000")
+                    client_cfg.write_text(yaml, encoding="ascii")
+                    server_cfg = blocked / "server.yml"
+                    yaml = server_cfg.read_text(encoding="ascii")
+                    server_cfg.write_text(yaml.replace("udpIdleMillis: 700", "udpIdleMillis: 5000"), encoding="ascii")
+                    udp_server_log = blocked / "server.log"
+                    udp_client_log = blocked / "client.log"
+                    with process("server", server_cfg, udp_server_log):
+                        await_log(udp_server_log, "server=LISTENING")
+                        with process("client", client_cfg, udp_client_log):
+                            await_log(udp_client_log, "client=office state=READY session=")
+                            run_udp_pressure(link, public, udp_server_log, await_log)
+                            link.block_to_client.set()
+                            try:
+                                await_log(udp_client_log, " close=heartbeat_timeout")
+                            finally:
+                                link.block_to_client.clear()
+                            await_log(udp_client_log, "client=office state=READY session=", count=2)
+                            tcp_call(public, b"after network interruption")
+                            print("PASS QUIC link interruption, heartbeat timeout and fresh session", flush=True)
+            tests = ("IntegrationTest", "LifecycleTest") if TRANSPORT == "quic" else ("LifecycleTest",)
+            for test in tests:
                 subprocess.run(JAVA[:-1] + [f"tunnel.quic.{test}", str(run / "server.yml"),
                                             str(run / "client.yml")], cwd=ROOT, env=ENV, check=True, timeout=30)
         finally:

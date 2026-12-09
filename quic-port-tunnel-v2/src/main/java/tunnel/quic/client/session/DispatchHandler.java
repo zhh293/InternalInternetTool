@@ -2,10 +2,7 @@ package tunnel.quic.client.session;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandlerContext;
-import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.SimpleChannelInboundHandler;
-import io.netty.handler.codec.quic.QuicDatagramExtensionEvent;
-import io.netty.handler.codec.quic.QuicStreamChannel;
 import io.netty.util.ReferenceCountUtil;
 import io.netty.util.Timeout;
 import tunnel.quic.bootstrap.Settings;
@@ -16,12 +13,12 @@ import tunnel.quic.protocol.Codec;
 import tunnel.quic.protocol.ErrorCode;
 import tunnel.quic.protocol.Open;
 import tunnel.quic.protocol.OpenResult;
-import tunnel.quic.transport.quic.QuicChannelAdapter;
+import tunnel.quic.transport.TunnelChannel;
 
 /**
- * 客户端已认证会话的入口：父通道上处理 DATAGRAM，子流上只接受合法 OPEN。R04/R06
+ * 客户端已认证会话的入口：数据报按 streamId 找到 UdpMux，子流上只接受合法 OPEN。R04/R06
  */
-public final class DispatchHandler extends ChannelInboundHandlerAdapter {
+public final class DispatchHandler {
     private final ClientSession session;
     private final long generation;
     private final MuxPool pool;
@@ -32,19 +29,12 @@ public final class DispatchHandler extends ChannelInboundHandlerAdapter {
         this.pool = pool;
     }
 
-    @Override
-    public void channelRead(ChannelHandlerContext context, Object message) {
-        if (!(message instanceof ByteBuf)) {
-            context.fireChannelRead(message);
-            return;
-        }
-        ByteBuf packet = (ByteBuf) message;
+    public void onDatagram(long streamId, ByteBuf packet) {
         try {
-            if (packet.readableBytes() < 8 || !session.isCurrent(generation)) {
+            if (!session.isCurrent(generation)) {
                 session.metrics().count("udp.drop.header");
                 return;
             }
-            long streamId = packet.readLong();
             UdpMux mux = pool.udp(streamId);
             if (mux == null) {
                 session.metrics().count("udp.drop.unknown");
@@ -52,46 +42,26 @@ public final class DispatchHandler extends ChannelInboundHandlerAdapter {
             }
             mux.receiveDatagram(packet.retainedSlice());
         } finally {
-            ReferenceCountUtil.release(message);
+            packet.release();
         }
     }
 
-    @Override
-    public void userEventTriggered(ChannelHandlerContext context, Object event) {
-        if (event instanceof QuicDatagramExtensionEvent) {
-            session.datagramLimit(((QuicDatagramExtensionEvent) event).maxLength());
-        }
-        context.fireUserEventTriggered(event);
-    }
-
-    @Override
-    public void channelInactive(ChannelHandlerContext context) {
-        session.closeGeneration(generation, "quic_closed");
-    }
-
-    @Override
-    public void exceptionCaught(ChannelHandlerContext context, Throwable cause) {
-        session.closeGeneration(generation, "quic_error");
-    }
-
-    void onStream(QuicStreamChannel stream) {
-        if (!session.acceptsStreams() || !session.isCurrent(generation)
-                || !QuicChannelAdapter.isBidirectional(stream)) {
+    void onStream(TunnelChannel stream) {
+        if (!session.acceptsStreams() || !session.isCurrent(generation)) {
             rejectStream(stream);
             return;
         }
-        QuicChannelAdapter.stream(stream, session.limits(), true);
         Codec.Decoder decoder = new Codec.Decoder(Codec.Scope.HANDSHAKE);
         stream.pipeline().addLast(decoder, new OpeningHandler(stream, decoder));
     }
 
     private final class OpeningHandler extends SimpleChannelInboundHandler<Object> {
-        private final QuicStreamChannel stream;
+        private final TunnelChannel stream;
         private final Codec.Decoder decoder;
         private final Timeout firstFrame;
         private Mux mux;
 
-        OpeningHandler(QuicStreamChannel stream, Codec.Decoder decoder) {
+        OpeningHandler(TunnelChannel stream, Codec.Decoder decoder) {
             this.stream = stream;
             this.decoder = decoder;
             this.firstFrame = session.after(session.limits().openMillis, () -> {
@@ -160,7 +130,7 @@ public final class DispatchHandler extends ChannelInboundHandlerAdapter {
         }
     }
 
-    private static void rejectStream(QuicStreamChannel stream) {
+    private static void rejectStream(TunnelChannel stream) {
         stream.shutdown(1).addListener(ignored -> stream.close());
     }
 }

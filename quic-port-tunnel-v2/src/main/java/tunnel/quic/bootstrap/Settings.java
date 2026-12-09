@@ -23,6 +23,20 @@ import java.util.Set;
 
 /** YAML 配置模型。相对路径以配置文件所在目录为基准。R01 */
 public final class Settings {
+    public enum Transport {
+        QUIC,
+        TCP;
+
+        static Transport parse(Object value) {
+            if (value == null) return QUIC;
+            if (!(value instanceof String)) throw new IllegalArgumentException("invalid transport");
+            String name = ((String) value).strip();
+            if ("quic".equalsIgnoreCase(name)) return QUIC;
+            if ("tcp".equalsIgnoreCase(name)) return TCP;
+            throw new IllegalArgumentException("invalid transport: " + value);
+        }
+    }
+
     private Settings() {
     }
 
@@ -119,6 +133,7 @@ public final class Settings {
         public final String id;
         public final String credential;
         public final int connections;
+        public final Transport transport;
         public final Map<String, Mapping> mappings;
         public final Limits limits;
 
@@ -126,6 +141,7 @@ public final class Settings {
             Map<String, Object> root = read(file);
             Map<String, Object> server = section(root.get("server"));
             limits = new Limits(root);
+            transport = Transport.parse(root.get("transport"));
             endpoint = address(string(server, "endpoint"));
             publicKey = path(file, server, "trustedPublicKeyFile");
             id = string(server, "clientId");
@@ -191,12 +207,14 @@ public final class Settings {
         public final InetSocketAddress endpoint;
         public final InetAddress bindAddress;
         public final Path identity;
+        public final Transport transport;
         public final Limits limits;
         public final Map<String, Permission> permissions;
 
         public Server(Path file) throws IOException {
             Map<String, Object> root = read(file);
             limits = new Limits(root);
+            transport = Transport.parse(root.get("transport"));
             endpoint = address(string(root, "listen"));
             bindAddress = InetAddress.getByName(string(root, "bindAddress"));
             identity = path(file, root, "identityFile");

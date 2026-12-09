@@ -1,13 +1,13 @@
 package tunnel.quic.client.mux;
 
 import io.netty.channel.ChannelHandler;
-import io.netty.handler.codec.quic.QuicStreamChannel;
 import io.netty.util.Timeout;
 import tunnel.quic.bootstrap.Settings;
 import tunnel.quic.client.session.ClientSession;
 import tunnel.quic.core.Metrics;
 import tunnel.quic.protocol.Codec;
 import tunnel.quic.protocol.Open;
+import tunnel.quic.transport.TunnelChannel;
 
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -44,7 +44,7 @@ public final class MuxPool {
         return session;
     }
 
-    public Mux admit(Open open, Settings.Mapping mapping, QuicStreamChannel stream,
+    public Mux admit(Open open, Settings.Mapping mapping, TunnelChannel stream,
                      Codec.Decoder decoder, ChannelHandler handshake) {
         if (closed || opening >= limits.opening) {
             metrics.count("flow.reject.capacity");

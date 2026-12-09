@@ -3,7 +3,6 @@ package tunnel.quic.client.mux;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandler;
-import io.netty.handler.codec.quic.QuicStreamChannel;
 import io.netty.util.ReferenceCountUtil;
 import io.netty.util.Timeout;
 import tunnel.quic.bootstrap.Settings;
@@ -11,6 +10,7 @@ import tunnel.quic.client.session.ClientSession;
 import tunnel.quic.protocol.Codec;
 import tunnel.quic.protocol.ErrorCode;
 import tunnel.quic.protocol.OpenResult;
+import tunnel.quic.transport.TunnelChannel;
 
 /**
  * 一条访客流在客户端的轻量 MUX。首版每条流创建一个实例，结束即释放。R04/R06
@@ -20,7 +20,7 @@ public abstract class Mux {
     protected final ClientSession session;
     protected final Settings.Mapping mapping;
     protected final long streamId;
-    protected final QuicStreamChannel stream;
+    protected final TunnelChannel stream;
     protected Channel local;
     protected boolean ready;
     protected boolean closed;
@@ -32,7 +32,7 @@ public abstract class Mux {
     int udpPackets;
     int udpBytes;
 
-    Mux(MuxPool pool, Settings.Mapping mapping, QuicStreamChannel stream,
+    Mux(MuxPool pool, Settings.Mapping mapping, TunnelChannel stream,
         Codec.Decoder decoder, ChannelHandler handshake) {
         this.pool = pool;
         this.session = pool.session();

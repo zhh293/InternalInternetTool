@@ -66,6 +66,10 @@ public final class UnitTest {
         check(client.limits.sessionsPerClient == 1);
         check(client.limits.maxDatagram == 1350);
         check(client.limits.tcpChunk == 16384);
+        check(client.transport == Settings.Transport.QUIC);
+        Files.writeString(clientFile, "transport: TCP\n"
+                + Files.readString(clientFile));
+        check(new Settings.Client(clientFile).transport == Settings.Transport.TCP);
         Path serverFile = dir.resolve("server.yml");
         Files.writeString(serverFile, "listen: 127.0.0.1:7443\n"
                 + "bindAddress: 127.0.0.1\n"
@@ -85,6 +89,10 @@ public final class UnitTest {
         check(server.ioThreads() == 2);
         check(server.limits.maxDatagram == 16384);
         check(server.limits.tcpChunk == 65536);
+        check(server.transport == Settings.Transport.QUIC);
+        Files.writeString(serverFile, "transport: tcp\n"
+                + Files.readString(serverFile));
+        check(new Settings.Server(serverFile).transport == Settings.Transport.TCP);
 
         SessionRegistry registry = new SessionRegistry(3);
         check(registry.register("office", null));

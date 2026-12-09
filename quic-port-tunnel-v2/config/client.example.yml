@@ -1,3 +1,5 @@
+# quic（默认）或 tcp；必须与服务端一致
+transport: quic
 server:
   endpoint: tunnel.example.com:7443
   trustedPublicKeyFile: ./server-public.pem

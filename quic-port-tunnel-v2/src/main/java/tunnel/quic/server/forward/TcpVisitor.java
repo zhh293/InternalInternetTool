@@ -8,8 +8,6 @@ import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.socket.ChannelInputShutdownEvent;
 import io.netty.channel.socket.DuplexChannel;
-import io.netty.handler.codec.quic.QuicStreamChannel;
-import io.netty.handler.codec.quic.QuicStreamType;
 import io.netty.util.Timeout;
 import tunnel.quic.bootstrap.Settings;
 import tunnel.quic.protocol.Codec;
@@ -17,7 +15,7 @@ import tunnel.quic.protocol.Open;
 import tunnel.quic.protocol.OpenResult;
 import tunnel.quic.server.binding.PortBinding;
 import tunnel.quic.server.session.ServerSession;
-import tunnel.quic.transport.quic.QuicChannelAdapter;
+import tunnel.quic.transport.TunnelChannel;
 
 import java.util.concurrent.TimeUnit;
 
@@ -27,7 +25,7 @@ public final class TcpVisitor implements ServerFlow {
     private final PortBinding binding;
     private final Channel visitor;
     private final Settings.Limits limits;
-    private volatile QuicStreamChannel stream;
+    private volatile TunnelChannel stream;
     private volatile long streamId = -1;
     private volatile boolean ready;
     private volatile boolean closed;
@@ -59,24 +57,28 @@ public final class TcpVisitor implements ServerFlow {
         visitor.closeFuture().addListener(done -> {
             if (!ready) finish("visitor_closed", true);
         });
-        session.connection().createStream(QuicStreamType.BIDIRECTIONAL,
-                new io.netty.channel.ChannelInitializer<QuicStreamChannel>() {
-                    @Override
-                    protected void initChannel(QuicStreamChannel stream) {
-                        QuicChannelAdapter.stream(stream, limits, true);
-                        TcpVisitor.this.stream = stream;
-                        streamId = stream.streamId();
-                        session.attach(TcpVisitor.this, streamId);
-                        decoder = new Codec.Decoder(Codec.Scope.HANDSHAKE);
-                        handshake = new Handshake();
-                        stream.pipeline().addLast(decoder, handshake);
-                    }
-                }).addListener(done -> {
-                    if (!done.isSuccess()) {
-                        finish("stream_limit", true);
-                    } else if (!closed) {
-                        Codec.sendOpen(stream, new Open(stream.streamId(), binding.spec().id, binding.spec().protocol));
-                    }
+        session.connection().openStream().whenComplete((stream, failure) ->
+                session.execute(() -> opened(stream, failure)));
+    }
+
+    private synchronized void opened(TunnelChannel stream, Throwable failure) {
+        if (closed) {
+            if (stream != null) stream.close();
+            return;
+        }
+        if (failure != null) {
+            finish("stream_limit", true);
+            return;
+        }
+        this.stream = stream;
+        streamId = stream.streamId();
+        session.attach(this, streamId);
+        decoder = new Codec.Decoder(Codec.Scope.HANDSHAKE);
+        handshake = new Handshake();
+        stream.pipeline().addLast(decoder, handshake);
+        Codec.sendOpen(stream, new Open(stream.streamId(), binding.spec().id, binding.spec().protocol))
+                .addListener(done -> {
+                    if (!done.isSuccess()) finish("open_write", true);
                 });
     }
 
@@ -250,7 +252,7 @@ public final class TcpVisitor implements ServerFlow {
         void propagateFin() {
             if (closed || !inputFin || pending != 0 || shuttingDown) return;
             shuttingDown = true;
-            ((DuplexChannel) destination).shutdownOutput().addListener(done -> {
+            shutdownOutput(destination).addListener(done -> {
                 if (!done.isSuccess()) {
                     finish("fin_write", true);
                 } else {
@@ -262,6 +264,11 @@ public final class TcpVisitor implements ServerFlow {
 
         void closeWhenDrained() {
             if (outputFin && opposite.outputFin) finish("tcp_fin", false);
+        }
+
+        io.netty.channel.ChannelFuture shutdownOutput(Channel channel) {
+            if (channel instanceof TunnelChannel) return ((TunnelChannel) channel).shutdownOutput();
+            return ((DuplexChannel) channel).shutdownOutput();
         }
 
         void returnUnused() {

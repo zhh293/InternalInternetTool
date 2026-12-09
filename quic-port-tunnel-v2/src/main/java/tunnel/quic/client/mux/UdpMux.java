@@ -10,12 +10,12 @@ import io.netty.channel.ChannelOption;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.socket.ChannelInputShutdownEvent;
 import io.netty.channel.socket.DatagramPacket;
-import io.netty.handler.codec.quic.QuicStreamChannel;
 import io.netty.util.Timeout;
 import tunnel.quic.bootstrap.Settings;
 import tunnel.quic.protocol.Codec;
 import tunnel.quic.protocol.ErrorCode;
-import tunnel.quic.transport.quic.DatagramSender;
+import tunnel.quic.transport.TunnelChannel;
+import tunnel.quic.transport.TunnelConnection;
 import tunnel.quic.transport.quic.UdpSocket;
 
 import java.io.IOException;
@@ -27,7 +27,7 @@ public final class UdpMux extends Mux {
     private Timeout idleTimer;
     private long activity;
 
-    UdpMux(MuxPool pool, Settings.Mapping mapping, QuicStreamChannel stream,
+    UdpMux(MuxPool pool, Settings.Mapping mapping, TunnelChannel stream,
            Codec.Decoder decoder, ChannelHandler handshake) {
         super(pool, mapping, stream, decoder, handshake);
     }
@@ -124,8 +124,7 @@ public final class UdpMux extends Mux {
             int bytes = payload.readableBytes() + 8;
             if (!pool.reserveDatagram(this, bytes)) return;
             try {
-                DatagramSender.Result result = DatagramSender.send(
-                        session.connection(), streamId, payload, session.datagramLimit());
+                TunnelConnection.SendResult result = session.connection().sendDatagram(streamId, payload);
                 switch (result) {
                     case ACCEPTED:
                         touch();

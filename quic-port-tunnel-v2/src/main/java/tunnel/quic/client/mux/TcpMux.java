@@ -9,15 +9,15 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOption;
 import io.netty.channel.ConnectTimeoutException;
+import io.netty.channel.WriteBufferWaterMark;
 import io.netty.channel.FixedRecvByteBufAllocator;
 import io.netty.channel.socket.ChannelInputShutdownEvent;
 import io.netty.channel.socket.DuplexChannel;
 import io.netty.channel.socket.nio.NioSocketChannel;
-import io.netty.handler.codec.quic.QuicStreamChannel;
 import tunnel.quic.bootstrap.Settings;
 import tunnel.quic.protocol.Codec;
 import tunnel.quic.protocol.ErrorCode;
-import tunnel.quic.transport.quic.QuicChannelAdapter;
+import tunnel.quic.transport.TunnelChannel;
 
 import java.util.concurrent.RejectedExecutionException;
 
@@ -29,7 +29,7 @@ public final class TcpMux extends Mux {
     private Leg download;
     private Leg upload;
 
-    TcpMux(MuxPool pool, Settings.Mapping mapping, QuicStreamChannel stream,
+    TcpMux(MuxPool pool, Settings.Mapping mapping, TunnelChannel stream,
            Codec.Decoder decoder, ChannelHandler handshake) {
         super(pool, mapping, stream, decoder, handshake);
     }
@@ -48,7 +48,8 @@ public final class TcpMux extends Mux {
                         .option(ChannelOption.TCP_NODELAY, true)
                         .option(ChannelOption.SO_SNDBUF, 4 * chunk)
                         .option(ChannelOption.SO_RCVBUF, 4 * chunk)
-                        .option(ChannelOption.WRITE_BUFFER_WATER_MARK, QuicChannelAdapter.waterMark(chunk))
+                        .option(ChannelOption.WRITE_BUFFER_WATER_MARK,
+                                new WriteBufferWaterMark(256 * 1024, 1024 * 1024))
                         .option(ChannelOption.RCVBUF_ALLOCATOR,
                                 new FixedRecvByteBufAllocator(chunk).maxMessagesPerRead(1))
                         .handler(new ChannelInboundHandlerAdapter());
@@ -207,7 +208,7 @@ public final class TcpMux extends Mux {
         void propagateFin() {
             if (closed || !inputFin || pending != 0 || shuttingDown) return;
             shuttingDown = true;
-            ((DuplexChannel) destination).shutdownOutput().addListener(done -> {
+            shutdownOutput(destination).addListener(done -> {
                 if (!done.isSuccess()) {
                     finish("fin_write", true);
                 } else {
@@ -219,6 +220,11 @@ public final class TcpMux extends Mux {
 
         void closeWhenDrained() {
             if (outputFin && opposite.outputFin) finish("tcp_fin", false);
+        }
+
+        io.netty.channel.ChannelFuture shutdownOutput(Channel channel) {
+            if (channel instanceof TunnelChannel) return ((TunnelChannel) channel).shutdownOutput();
+            return ((DuplexChannel) channel).shutdownOutput();
         }
 
         void returnUnused() {
