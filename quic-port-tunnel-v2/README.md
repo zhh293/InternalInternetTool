@@ -132,4 +132,4 @@ java -cp "lib/*;build/classes" tunnel.quic.bootstrap.Main client config/client.y
 
 ## 验收
 
-见 [evidence/verification.md](evidence/verification.md)。设计正文与线协议编号是唯一来源；实现中的类注释标注了对应需求编号。
+见 [evidence/verification.md](evidence/verification.md)。设计正文与线协议编号是唯一来源；实现中的类注释标注了对应需求编号。TCP/TLS 与旧版 0.4.1 的本机回环对照见验收 §4.12：单连接 16 并发基本持平，`connections=2` 时 16/32 并发吞吐和尾延迟均优于旧版；原始数据在 [tcp-vs-legacy-local-final.json](evidence/tcp-vs-legacy-local-final.json)。
