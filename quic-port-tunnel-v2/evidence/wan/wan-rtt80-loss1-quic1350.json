@@ -1,0 +1,39 @@
+{
+  "host": "VM-0-15-ubuntu",
+  "logical_cpus": 2,
+  "payload_kib": 128,
+  "requests": 100,
+  "results": {
+    "quic-2-io2-chunk65536-md1350": {
+      "measurements": [
+        {
+          "concurrency": 16,
+          "successes": 100,
+          "requests": 100,
+          "wall_seconds": 11.502173626009608,
+          "bidirectional_megabit_s": 18.23265817564914,
+          "p95_ms": 2261.3252740120515,
+          "p99_ms": 2349.1957479855046,
+          "errors": [],
+          "warmup_errors": [],
+          "cpu": {
+            "1355688": {
+              "cpu_cores": 0.11,
+              "top_thread_cores": 0.034,
+              "threads": 25,
+              "elapsed_ms": 11504
+            },
+            "1355769": {
+              "cpu_cores": 0.099,
+              "top_thread_cores": 0.031,
+              "threads": 25,
+              "elapsed_ms": 11504
+            }
+          }
+        }
+      ],
+      "server_pathstats": null,
+      "client_pathstats": null
+    }
+  }
+}

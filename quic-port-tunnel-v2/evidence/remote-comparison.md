@@ -43,14 +43,14 @@
 
 ## 4. 怎么读
 
-- **吞吐**：调优前旧版在本机回环快约 2.5–2.9 倍；调优后见 §5.1，QUIC 已追平略优。多连接只在部分并发/轮次有 4–17% 提升，方向不稳定，不能按连接数线性扩展。
+- **吞吐**：调优前旧版在本机回环快约 2.5–2.9 倍；调优后在回环/LAN 大 MTU 下见 §5.1，QUIC 已追平略优；WAN MTU 见 §5.2。多连接只在部分并发/轮次有 4–17% 提升，方向不稳定，不能按连接数线性扩展。
 - **延迟**：1–16 并发旧版 p95 为 58–87 ms，新版单连接 94–198 ms；32 并发旧版 559 ms，新版单连接 1020 ms。多连接在 16 并发有时降低 p95，有时反而升高。
 - **内存**：两端峰值 RSS 都在约 144–165 MiB，多连接没有显著抬高内存；4 连接客户端在 16 并发约 162.5 MiB。
 - **成功/错误**：所有格 300/300，0 错误。
 
 ## 5. 吞吐差距归因（调优前）
 
-> 本节是 1350 B、单连接、单服务端 EventLoop 的基线。之后的调优与复测见 §5.1：16 KiB 载荷 + 2 连接 + 2 个服务端 EventLoop 已达 628.2 Mbps，与旧版持平略优。
+> 本节是 1350 B、单连接、单服务端 EventLoop 的基线。之后的调优与复测见 §5.1：16 KiB 载荷 + 2 连接 + 2 个服务端 EventLoop 在回环/LAN 大 MTU 下已达 628.2 Mbps，与旧版持平略优；WAN MTU 结果见 §5.2。
 
 用 [profile_remote.py](../scripts/profile_remote.py) 在远端读 `/proc/<pid>/stat` 与线程 stat。为排除 JIT 编译干扰，先跑 1500 请求预热，再采 1000 请求，16 并发、128 KiB：
 
@@ -100,10 +100,20 @@
 - 服务端 2 个 EventLoop 通过 `SO_REUSEPORT` 分担连接，相邻轮次约 +6%，不同轮次约 0–13%；2 核上方向为正但不能线性外推。JDK 11/Windows 不支持该选项。
 - `tcpChunk` 16K→64K 无实质变化，批量写不是该负载瓶颈，但 40 MiB 背压 E2E 通过。
 - 大 UDP 载荷是决定性因素：128 KiB 从约 97 个 1350 B 包降到约 8 个 16 KiB 包，逐包 `recvfrom`/`sendto`/quiche/Netty 处理次数同比例下降；`maxDatagram=32768` 反而回落到 536.5 Mbps。
-- 调优后 QUIC 与旧版基本持平并略优：628.2 vs 605.1 Mbps（+3.8%），390.7 vs 352.6 Mbps/核（+10.8%），p95 95.3 vs 95.6 ms。2 vCPU 与其他容器争用明显，16 KiB 同配置重复轮次约 540–628 Mbps；表中相邻轮次对照用于方向判断，容量需多轮复核。
+- 调优后在回环/LAN 大 MTU 下 QUIC 与旧版基本持平并略优：628.2 vs 605.1 Mbps（+3.8%），390.7 vs 352.6 Mbps/核（+10.8%），p95 95.3 vs 95.6 ms；WAN 必须使用 1350/1452，不能外推这组数字。2 vCPU 与其他容器争用明显，16 KiB 同配置重复轮次约 540–628 Mbps；表中相邻轮次对照用于方向判断，容量需多轮复核。
 - 16 KiB/8 KiB 只适用于回环或 MTU ≥ 16 KiB 的 LAN；WAN 必须使用 1350/1452，且两端同时配置，否则会 IP 分片。公网未验证。
 
 原始数据：[remote-tuned-baseline-legacy.json](remote-tuned-baseline-legacy.json)、[remote-tuned-1350-c16.json](remote-tuned-1350-c16.json)、[remote-tuned-1350-c64.json](remote-tuned-1350-c64.json)、[remote-tuned-1452-c64.json](remote-tuned-1452-c64.json)、[remote-tuned-8192-c64.json](remote-tuned-8192-c64.json)、[remote-tuned-16384-c64.json](remote-tuned-16384-c64.json)。
+
+### 5.2 WAN MTU + netem 复测
+
+把 `lo` MTU 固定为 1500 并用 `tc netem` 加时延/丢包后，结论明显不同：
+
+- 干净链路、32 并发、128 KiB：RTT 0/40/80/160 ms 时旧版 TCP 为 505.6/133.8/68.5/34.3 Mbps，QUIC 1452 为 201.1/91.8/54.4/27.2 Mbps；旧版快 1.3–2.5 倍。16 并发、≥80 ms 时两者接近持平。
+- 丢包（RTT 80 ms、8 并发）：0.5% 丢包 QUIC 13.2 vs 旧版 5.3 Mbps；1% 丢包 QUIC 10.1 vs 旧版 3.2 Mbps；旧版在 1% 丢包、16 并发下超过 10 分钟未完成。此后压测脚本已加入默认 30 s 的单请求硬超时，后续轮次会记录 `timeout` 并继续。
+- 大 `maxDatagram` 在 MTU 1500 下会 IP 分片，8192/16384 的 CPU 约为 1452 的 2.5 倍而吞吐更低。
+
+因此：回环/LAN 大 MTU 下 QUIC 可与 TCP 持平略优；WAN MTU 干净链路上 TCP 仍更快；丢包链路下 QUIC 更好。完整数据见 [wan-comparison.md](wan-comparison.md) 和 [wan-summary.json](wan-summary.json)。
 
 ## 6. 边界
 

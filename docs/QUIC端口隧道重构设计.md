@@ -407,7 +407,25 @@ TCP 的写路径确实也是 `ChannelOutboundBuffer → 内核`，但内核还�
 
 - 服务端多 EventLoop 在 2 vCPU 上约 0–13%（相邻轮次约 +6%），方向为正但受核数限制，不能线性扩展。
 - `tcpChunk` 16K→64K 在该负载下没有可测收益；“连续 write + 读完成 flush” 是正确方向，但 1350 B 时瓶颈仍是 QUIC 逐包路径。
-- **真正把差距抹平的是减少 QUIC 包数**：1350→16384 使 128 KiB 从约 97 个包降到约 8 个，`recvfrom`、`sendto`、quiche 解析/解密、Netty 逐包交付和本地 `write` 次数同比例下降。调优后 628.2 Mbps / 1.608 核，旧版 605.1 Mbps / 1.716 核，QUIC 吞吐 +3.8%、每核效率 +10.8%、p95 95.3 ms 对 95.6 ms。2 vCPU 与其他容器争用明显，16 KiB 同配置重复轮次在 540–628 Mbps 波动；表中与旧版取自同一时间窗口，方向稳定。
+- **真正把差距抹平的是减少 QUIC 包数**：1350→16384 使 128 KiB 从约 97 个包降到约 8 个，`recvfrom`、`sendto`、quiche 解析/解密、Netty 逐包交付和本地 `write` 次数同比例下降。回环/LAN 大 MTU 下调优后 628.2 Mbps / 1.608 核，旧版 605.1 Mbps / 1.716 核，QUIC 吞吐 +3.8%、每核效率 +10.8%、p95 95.3 ms 对 95.6 ms。2 vCPU 与其他容器争用明显，16 KiB 同配置重复轮次在 540–628 Mbps 波动；表中与旧版取自同一时间窗口，方向稳定。
 - 32 KiB 反而回落到 536.5 Mbps；更大的 UDP 载荷可能触发 IP 分片/重组或 quiche 内部批量开销。
 - 16 KiB/8 KiB 只适用于回环或 MTU ≥ 16 KiB 的 LAN；以太网/WAN 必须保持 1350/1452，且两端 `maxDatagram` 一致，否则会被 IP 分片。公网 WAN 尚未验证。
 - 测试：Windows 23 项 e2e 通过 + 1 项 `SO_REUSEPORT` SKIP（JDK 11）；远端 Linux 24 项 e2e 全部通过（含服务端 2 EventLoop、40 MiB 双向背压、UDP、断网重连）。原始数据见 `../quic-port-tunnel-v2/evidence/remote-tuned-*.json` 与验收 §4.10。
+
+### 10.2 WAN 条件复测：MTU 1500 + netem
+
+§10.1 的 628 Mbps 依赖回环 65536 MTU。把 `lo` MTU 固定为 1500，并用 `tc netem` 加时延/丢包后，128 KiB 回显、32 并发的结果：
+
+| RTT | QUIC 1452 Mbps | 旧版 TCP Mbps |
+| ---: | ---: | ---: |
+| 0 ms | 201.1 | **505.6** |
+| 40 ms | 91.8 | **133.8** |
+| 80 ms | 54.4 | **68.5** |
+| 160 ms | 27.2 | **34.3** |
+
+- 干净链路、MTU 1500：旧版 TCP 在 32 并发下仍快 1.3–2.5 倍；16 并发、≥80 ms RTT 时接近持平。QUIC 的 p95 在高并发/高 RTT 下更差。
+- 丢包（RTT 80 ms、8 并发）：0.5% 丢包 QUIC 13.2 vs 旧版 5.3 Mbps；1% 丢包 QUIC 10.1 vs 旧版 3.2 Mbps。旧版在 1% 丢包、16 并发下超过 10 分钟未完成；QUIC 同条件约 17.5 Mbps。
+- 大 `maxDatagram` 在 MTU 1500 下会 IP 分片：8192/16384 约 57–59 Mbps、CPU 约 1.2 核；1452 为 66.1 Mbps、0.488 核。WAN 不应超过路径 MTU。
+- 多连接、服务端 `ioThreads=2`、`tcpChunk=64K` 在 WAN RTT 下只有约 5–7% 的边际收益。
+
+结论：回环/LAN 大 MTU 下 QUIC 可与 TCP 持平略优；WAN MTU 干净链路上 TCP 仍更快；丢包链路下 QUIC 明显更好。协议选择应基于链路质量，而不是单一吞吐数字。完整数据见 `../quic-port-tunnel-v2/evidence/wan-comparison.md`。

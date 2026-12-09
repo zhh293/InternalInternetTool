@@ -49,6 +49,8 @@ python -B scripts/e2e.py
 python -B scripts/benchmark.py --output evidence/loopback-benchmark.json
 ```
 
+`benchmark.py` 与 `profile_remote.py` 的每个请求默认有 30 s 硬超时，覆盖连接建立后的每一次 `send`/`recv`；可用 `--timeout` 调整。超时计入 `errors` 的 `timeout` 项并继续，避免丢包链路拖住整轮测试。
+
 ## 准备身份
 
 服务端首次启动前生成持久 PKCS#12 身份，并把公钥交给客户端：
@@ -80,7 +82,7 @@ clients:
 limits:
   sessionsPerClient: 4   # 允许同一 clientId 的活动连接数，需与客户端 connections 对齐
   ioThreads: 1           # >1 时用 SO_REUSEPORT 每 EventLoop 一个 UDP socket（Linux + JDK 17）
-  maxDatagram: 1350      # QUIC UDP 载荷上限；WAN 1350/1452，LAN/回环可 8192/16384
+  maxDatagram: 1350      # QUIC UDP 载荷上限；WAN 默认 1350，确认路径 MTU 后可 1452；LAN/回环可 8192/16384
 ```
 
 客户端：
@@ -103,7 +105,7 @@ mappings:
     localAddress: 127.0.0.1:5353
 limits:
   tcpChunk: 16384        # 读写批次基数，最大 64 KiB
-  maxDatagram: 1350      # 必须与服务端一致；大包需两端和路径 MTU 同时支持
+  maxDatagram: 1350      # 必须与服务端一致；WAN 默认 1350，大包需两端和路径 MTU 同时支持
 ```
 
 启动：
@@ -121,7 +123,7 @@ java -cp "lib/*;build/classes" tunnel.quic.bootstrap.Main client config/client.y
 - TCP 每个访客一条 QUIC 双向流；UDP 每个访客地址一条关联流，载荷走 DATAGRAM。
 - 应用层 UDP 重试队列为 0：预算不足或 native 队列满时丢弃并计数。
 - 每条流创建一个轻量 MUX，结束即释放；不实现 MUX 实例复用池。
-- 多连接模式每条连接独立拥塞窗口、流控窗口、TCP 预算和 TCP/UDP 配额；客户端总内存上界约为连接数乘以单连接预算。服务端 `ioThreads > 1` 时通过 `SO_REUSEPORT` 让每个 EventLoop 各有一个同端口 UDP socket，连接按内核分发；JDK 11 不支持该选项，需 Linux + JDK 17。远端 2 vCPU 回环调优后，QUIC 16 KiB `maxDatagram` + 2 连接 + 2 个服务端 EventLoop + 64 KiB `tcpChunk` 达到 628.2 Mbps / 1.608 核（390.7 Mbps/核），旧版 0.4.1 对照为 605.1 Mbps / 1.716 核（352.6 Mbps/核），基本持平并略优；同配置重复轮次约 540–628 Mbps，未调优的 1350 B 单连接为 256.4 Mbps / 1.451 核（176.7 Mbps/核）。主要收益来自减少逐包收发次数，逐包成本归因仍见验收 §4.8–§4.10；公网新旧对照因端口暴露限制未执行。
+- 多连接模式每条连接独立拥塞窗口、流控窗口、TCP 预算和 TCP/UDP 配额；客户端总内存上界约为连接数乘以单连接预算。服务端 `ioThreads > 1` 时通过 `SO_REUSEPORT` 让每个 EventLoop 各有一个同端口 UDP socket，连接按内核分发；JDK 11 不支持该选项，需 Linux + JDK 17。远端 2 vCPU 回环调优后，QUIC 16 KiB `maxDatagram` + 2 连接 + 2 个服务端 EventLoop + 64 KiB `tcpChunk` 达到 628.2 Mbps / 1.608 核（390.7 Mbps/核），旧版 0.4.1 对照为 605.1 Mbps / 1.716 核（352.6 Mbps/核），**仅在回环/LAN 大 MTU 下**基本持平并略优；同配置重复轮次约 540–628 Mbps，未调优的 1350 B 单连接为 256.4 Mbps / 1.451 核（176.7 Mbps/核）。主要收益来自减少逐包收发次数，逐包成本归因仍见验收 §4.8–§4.10。MTU 1500 + netem 的 WAN 复测（§4.11，见 [wan-comparison.md](evidence/wan-comparison.md)）显示：干净链路 32 并发下旧版 TCP 仍快 1.3–2.5 倍；0.5–1% 丢包下 QUIC 快 2.5–3.2 倍。公网跨机对照仍未执行。
 - 不包含 HTTP Host/SNI 路由、动态映射刷新和管理界面。
 
 ## 验收

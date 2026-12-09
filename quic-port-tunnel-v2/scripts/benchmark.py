@@ -19,6 +19,7 @@ from e2e import (ENV, HOST, JAVA, ROOT, TMP, await_log, dual_port, port, process
 
 BASELINE = ROOT / "build" / "baseline" / "legacy-tunnel-0.4.1.jar"
 BASELINE_SHA256 = "eaada269aeeccad1edd48b25293a2c53d49eadcb905ef2d42a84da944cb71a8a"
+DEFAULT_REQUEST_TIMEOUT = 30.0
 
 
 class Echo(socketserver.BaseRequestHandler):
@@ -45,24 +46,46 @@ class EchoServer(socketserver.ThreadingTCPServer):
 def ready_by_echo(remote, deadline=15):
     end = time.monotonic() + deadline
     while time.monotonic() < end:
+        left = end - time.monotonic()
         try:
-            sample(remote, b"ready")
+            sample(remote, b"ready", timeout=max(0.05, min(2.0, left)))
             return
         except (ConnectionError, TimeoutError, EOFError):
             time.sleep(0.05)
     raise TimeoutError("The benchmark mapping did not pass the readiness probe")
 
 
-def sample(remote, payload):
-    with socket.create_connection((HOST, remote), timeout=2) as visitor:
-        visitor.settimeout(15)
+def read_exact(sock, amount, remaining):
+    chunks = bytearray()
+    while len(chunks) < amount:
+        sock.settimeout(remaining())
+        segment = sock.recv(amount - len(chunks))
+        if not segment:
+            raise EOFError(bytes(chunks))
+        chunks.extend(segment)
+    return bytes(chunks)
+
+
+def sample(remote, payload, timeout=DEFAULT_REQUEST_TIMEOUT):
+    """Run one echo request within a hard deadline, including every recv/send."""
+    deadline = time.monotonic() + timeout
+
+    def remaining():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError(f"benchmark request exceeded {timeout:g}s")
+        return left
+
+    with socket.create_connection((HOST, remote), timeout=min(2.0, remaining())) as visitor:
         start = time.perf_counter()
+        visitor.settimeout(remaining())
         visitor.sendall(struct.pack("!I", len(payload)))
         # Bound application chunks to avoid deadlock with the echo fixture.
         for i in range(0, len(payload), 65536):
             chunk = payload[i:i + 65536]
+            visitor.settimeout(remaining())
             visitor.sendall(chunk)
-            if read_size(visitor, len(chunk)) != chunk:
+            if read_exact(visitor, len(chunk), remaining) != chunk:
                 raise AssertionError("Corrupted benchmark payload")
         elapsed = time.perf_counter() - start
         visitor.shutdown(socket.SHUT_WR)
@@ -86,6 +109,7 @@ def aggregate(runs, concurrency, payload, requests):
         "concurrency": concurrency, "requests": requests * len(runs), "repeats": len(runs),
         "successes": successes,
         "errors": [error for run in runs for error in run["errors"]],
+        "timeouts": sum(run.get("timeouts", 0) for run in runs),
         "warmup_errors": [error for run in runs for error in run["warmup_errors"]],
         "payload_bytes_per_direction": len(payload),
         "wall_seconds": wall,
@@ -99,10 +123,12 @@ def aggregate(runs, concurrency, payload, requests):
     }
 
 
-def measure(remote, pids, concurrency, payload, requests):
+def measure(remote, pids, concurrency, payload, requests, timeout=DEFAULT_REQUEST_TIMEOUT):
     def observation(_):
         try:
-            return sample(remote, payload), None
+            return sample(remote, payload, timeout), None
+        except TimeoutError:
+            return None, "timeout"
         except (OSError, EOFError, AssertionError) as error:
             return None, type(error).__name__
 
@@ -115,7 +141,9 @@ def measure(remote, pids, concurrency, payload, requests):
     errors = [error for _, error in outcomes if error is not None]
     return {
         "concurrency": concurrency, "requests": requests, "successes": len(times), "errors": errors,
+        "timeouts": errors.count("timeout"),
         "warmup_errors": [error for _, error in warmup if error is not None],
+        "request_timeout_seconds": timeout,
         "payload_bytes_per_direction": len(payload),
         "wall_seconds": wall, "bidirectional_megabit_s": 2 * len(times) * len(payload) * 8 / wall / 1e6,
         "mean_ms": 1000 * sum(times) / len(times) if times else None,
@@ -181,10 +209,14 @@ def main():
     parser.add_argument("--concurrency", type=int, nargs="+", default=[1, 4, 16])
     parser.add_argument("--connections", type=int, nargs="+", default=[1, 4])
     parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--timeout", type=float, default=DEFAULT_REQUEST_TIMEOUT,
+                        help="hard per-request deadline in seconds")
     parser.add_argument("--skip-legacy", action="store_true")
     args = parser.parse_args()
     if args.requests <= 0 or args.payload_kib <= 0 or min(args.concurrency) <= 0 or args.repeats <= 0:
         parser.error("requests, payload, concurrency and repeats must be positive")
+    if args.timeout <= 0:
+        parser.error("timeout must be positive")
     if min(args.connections) <= 0 or max(args.connections) > 32:
         parser.error("connections must be within 1..32")
     if not args.skip_legacy and hashlib.sha256(BASELINE.read_bytes()).hexdigest() != BASELINE_SHA256:
@@ -200,6 +232,7 @@ def main():
               "scenario": "plain TCP length-prefixed echo, new visitor connection per request",
               "latency": "payload round trip excluding visitor TCP connect",
               "memory": "per-process peak RSS since JVM start, plus current RSS",
+              "request_timeout_seconds": args.timeout,
               "connections": args.connections,
               "payload_sha256": hashlib.sha256(payload).hexdigest(), "results": {}}
     variants = [] if args.skip_legacy else ["legacy"]
@@ -246,7 +279,7 @@ def main():
                         pids = (server.pid, client.pid)
                         report["results"][name] = []
                         for concurrency in args.concurrency:
-                            runs = [measure(remote, pids, concurrency, payload, args.requests)
+                            runs = [measure(remote, pids, concurrency, payload, args.requests, args.timeout)
                                     for _ in range(args.repeats)]
                             result = aggregate(runs, concurrency, payload, args.requests)
                             report["results"][name].append(result)

@@ -1,0 +1,64 @@
+{
+  "host": "VM-0-15-ubuntu",
+  "logical_cpus": 2,
+  "payload_kib": 128,
+  "requests": 300,
+  "results": {
+    "quic-2-io2-chunk65536-md1350": {
+      "measurements": [
+        {
+          "concurrency": 16,
+          "successes": 300,
+          "requests": 300,
+          "wall_seconds": 36.957466812978964,
+          "bidirectional_megabit_s": 17.023504429666495,
+          "p95_ms": 1832.3559300042689,
+          "p99_ms": 1953.0559290142264,
+          "errors": [],
+          "warmup_errors": [],
+          "cpu": {
+            "1303878": {
+              "cpu_cores": 0.076,
+              "top_thread_cores": 0.048,
+              "threads": 25,
+              "elapsed_ms": 36961
+            },
+            "1303973": {
+              "cpu_cores": 0.076,
+              "top_thread_cores": 0.026,
+              "threads": 25,
+              "elapsed_ms": 36961
+            }
+          }
+        },
+        {
+          "concurrency": 32,
+          "successes": 300,
+          "requests": 300,
+          "wall_seconds": 28.09409483001218,
+          "bidirectional_megabit_s": 22.394229243075678,
+          "p95_ms": 4205.980860017007,
+          "p99_ms": 4547.71365999477,
+          "errors": [],
+          "warmup_errors": [],
+          "cpu": {
+            "1303878": {
+              "cpu_cores": 0.094,
+              "top_thread_cores": 0.061,
+              "threads": 25,
+              "elapsed_ms": 28102
+            },
+            "1303973": {
+              "cpu_cores": 0.09,
+              "top_thread_cores": 0.033,
+              "threads": 25,
+              "elapsed_ms": 28102
+            }
+          }
+        }
+      ],
+      "server_pathstats": null,
+      "client_pathstats": null
+    }
+  }
+}

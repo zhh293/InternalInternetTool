@@ -1,0 +1,769 @@
+{
+  "host": "VM-0-15-ubuntu (Tencent Cloud, 2 vCPU, Linux 6.8, OpenJDK 17.0.21.1, Python 3.12.3)",
+  "date": "2026-12-09",
+  "method": {
+    "path": "same-host loopback, lo MTU set to 1500 for WAN-MTU runs; tc netem delay/loss on lo",
+    "payload_kib": 128,
+    "warmup": "150-200 requests (20-50 for loss runs)",
+    "requests": "300 (100 for loss/boundary runs)",
+    "concurrency": "16 and 32 (8 for loss runs)",
+    "quic": "client connections=2, server ioThreads=2, tcpChunk=65536 unless noted",
+    "sysctl": "net.core.rmem_max=4194304, wmem_max=4194304, netdev_max_backlog=16384"
+  },
+  "files": {
+    "wan-mtu1500-md16384.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md16384",
+        "concurrency": 16,
+        "mbps": 58.882,
+        "p95_ms": 495.614,
+        "cpu_cores": 1.212,
+        "mbps_per_core": 48.582,
+        "successes": 100,
+        "requests": 100,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-mtu1500-md8192.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md8192",
+        "concurrency": 16,
+        "mbps": 57.118,
+        "p95_ms": 583.712,
+        "cpu_cores": 1.269,
+        "mbps_per_core": 45.01,
+        "successes": 100,
+        "requests": 100,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt0-md1350.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1350",
+        "concurrency": 16,
+        "mbps": 151.932,
+        "p95_ms": 318.809,
+        "cpu_cores": 1.774,
+        "mbps_per_core": 85.644,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-2-io2-chunk65536-md1350",
+        "concurrency": 32,
+        "mbps": 226.897,
+        "p95_ms": 371.946,
+        "cpu_cores": 1.624,
+        "mbps_per_core": 139.715,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt0-md1452.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 16,
+        "mbps": 163.313,
+        "p95_ms": 307.368,
+        "cpu_cores": 1.771,
+        "mbps_per_core": 92.215,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 32,
+        "mbps": 201.131,
+        "p95_ms": 447.837,
+        "cpu_cores": 1.712,
+        "mbps_per_core": 117.483,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 16,
+        "mbps": 329.018,
+        "p95_ms": 191.156,
+        "cpu_cores": 1.708,
+        "mbps_per_core": 192.634,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 32,
+        "mbps": 505.624,
+        "p95_ms": 234.27,
+        "cpu_cores": 1.706,
+        "mbps_per_core": 296.38,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt160-md1350.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1350",
+        "concurrency": 16,
+        "mbps": 17.024,
+        "p95_ms": 1832.356,
+        "cpu_cores": 0.152,
+        "mbps_per_core": 111.997,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-2-io2-chunk65536-md1350",
+        "concurrency": 32,
+        "mbps": 22.394,
+        "p95_ms": 4205.981,
+        "cpu_cores": 0.184,
+        "mbps_per_core": 121.708,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt160-md1452.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 16,
+        "mbps": 17.045,
+        "p95_ms": 1926.453,
+        "cpu_cores": 0.134,
+        "mbps_per_core": 127.202,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 32,
+        "mbps": 27.214,
+        "p95_ms": 2903.889,
+        "cpu_cores": 0.184,
+        "mbps_per_core": 147.903,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 16,
+        "mbps": 18.004,
+        "p95_ms": 1776.324,
+        "cpu_cores": 0.13,
+        "mbps_per_core": 138.494,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 32,
+        "mbps": 34.294,
+        "p95_ms": 1788.185,
+        "cpu_cores": 0.109,
+        "mbps_per_core": 314.62,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt40-c16-32.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 16,
+        "mbps": 64.172,
+        "p95_ms": 517.435,
+        "cpu_cores": 0.798,
+        "mbps_per_core": 80.416,
+        "successes": 200,
+        "requests": 200,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 32,
+        "mbps": 89.792,
+        "p95_ms": 1144.647,
+        "cpu_cores": 0.582,
+        "mbps_per_core": 154.282,
+        "successes": 200,
+        "requests": 200,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 16,
+        "mbps": 69.189,
+        "p95_ms": 458.822,
+        "cpu_cores": 0.985,
+        "mbps_per_core": 70.243,
+        "successes": 200,
+        "requests": 200,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 32,
+        "mbps": 128.352,
+        "p95_ms": 458.503,
+        "cpu_cores": 0.559,
+        "mbps_per_core": 229.611,
+        "successes": 200,
+        "requests": 200,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt40-chunk16-conn2.json": [
+      {
+        "config": "quic-2-io2-chunk16384-md1452",
+        "concurrency": 16,
+        "mbps": 61.25,
+        "p95_ms": 589.001,
+        "cpu_cores": 0.847,
+        "mbps_per_core": 72.314,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-2-io2-chunk16384-md1452",
+        "concurrency": 32,
+        "mbps": 115.809,
+        "p95_ms": 713.633,
+        "cpu_cores": 0.93,
+        "mbps_per_core": 124.526,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 16,
+        "mbps": 67.561,
+        "p95_ms": 487.872,
+        "cpu_cores": 0.847,
+        "mbps_per_core": 79.765,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 32,
+        "mbps": 128.119,
+        "p95_ms": 505.144,
+        "cpu_cores": 0.6,
+        "mbps_per_core": 213.532,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt40-chunk64-conn2.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 16,
+        "mbps": 60.825,
+        "p95_ms": 569.109,
+        "cpu_cores": 0.895,
+        "mbps_per_core": 67.961,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 32,
+        "mbps": 91.815,
+        "p95_ms": 748.063,
+        "cpu_cores": 0.663,
+        "mbps_per_core": 138.485,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 16,
+        "mbps": 70.607,
+        "p95_ms": 456.536,
+        "cpu_cores": 0.63,
+        "mbps_per_core": 112.074,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 32,
+        "mbps": 131.599,
+        "p95_ms": 475.609,
+        "cpu_cores": 0.688,
+        "mbps_per_core": 191.277,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt40-conn1-4-io2.json": [
+      {
+        "config": "quic-1-io2-chunk65536-md1452",
+        "concurrency": 16,
+        "mbps": 66.099,
+        "p95_ms": 491.64,
+        "cpu_cores": 0.556,
+        "mbps_per_core": 118.882,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-1-io2-chunk65536-md1452",
+        "concurrency": 32,
+        "mbps": 101.854,
+        "p95_ms": 751.06,
+        "cpu_cores": 0.731,
+        "mbps_per_core": 139.336,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-4-io2-chunk65536-md1452",
+        "concurrency": 16,
+        "mbps": 65.367,
+        "p95_ms": 528.423,
+        "cpu_cores": 0.999,
+        "mbps_per_core": 65.432,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-4-io2-chunk65536-md1452",
+        "concurrency": 32,
+        "mbps": 107.353,
+        "p95_ms": 728.358,
+        "cpu_cores": 0.781,
+        "mbps_per_core": 137.456,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 16,
+        "mbps": 67.98,
+        "p95_ms": 506.718,
+        "cpu_cores": 0.875,
+        "mbps_per_core": 77.692,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 32,
+        "mbps": 134.044,
+        "p95_ms": 464.343,
+        "cpu_cores": 0.46,
+        "mbps_per_core": 291.399,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt40-io1-conn4.json": [
+      {
+        "config": "quic-4-io1-chunk65536-md1452",
+        "concurrency": 32,
+        "mbps": 86.472,
+        "p95_ms": 897.858,
+        "cpu_cores": 1.171,
+        "mbps_per_core": 73.845,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 32,
+        "mbps": 121.966,
+        "p95_ms": 538.586,
+        "cpu_cores": 1.199,
+        "mbps_per_core": 101.723,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt40-io2-conn4.json": [
+      {
+        "config": "quic-4-io2-chunk65536-md1452",
+        "concurrency": 32,
+        "mbps": 92.646,
+        "p95_ms": 910.749,
+        "cpu_cores": 1.361,
+        "mbps_per_core": 68.072,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 32,
+        "mbps": 126.498,
+        "p95_ms": 537.832,
+        "cpu_cores": 1.549,
+        "mbps_per_core": 81.664,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt40-md1350.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1350",
+        "concurrency": 16,
+        "mbps": 66.581,
+        "p95_ms": 492.984,
+        "cpu_cores": 0.461,
+        "mbps_per_core": 144.427,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-2-io2-chunk65536-md1350",
+        "concurrency": 32,
+        "mbps": 93.823,
+        "p95_ms": 913.846,
+        "cpu_cores": 0.623,
+        "mbps_per_core": 150.599,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt40-md1452.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 16,
+        "mbps": 66.137,
+        "p95_ms": 499.748,
+        "cpu_cores": 0.488,
+        "mbps_per_core": 135.527,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 32,
+        "mbps": 91.793,
+        "p95_ms": 867.397,
+        "cpu_cores": 0.622,
+        "mbps_per_core": 147.578,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 16,
+        "mbps": 70.774,
+        "p95_ms": 452.647,
+        "cpu_cores": 0.61,
+        "mbps_per_core": 116.024,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 32,
+        "mbps": 133.771,
+        "p95_ms": 488.302,
+        "cpu_cores": 0.5,
+        "mbps_per_core": 267.542,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt80-clean-c8.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 8,
+        "mbps": 16.679,
+        "p95_ms": 899.881,
+        "cpu_cores": 0.232,
+        "mbps_per_core": 71.892,
+        "successes": 100,
+        "requests": 100,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 8,
+        "mbps": 17.658,
+        "p95_ms": 900.512,
+        "cpu_cores": 0.424,
+        "mbps_per_core": 41.645,
+        "successes": 100,
+        "requests": 100,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt80-loss05-c8.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 8,
+        "mbps": 13.197,
+        "p95_ms": 1390.985,
+        "cpu_cores": 0.194,
+        "mbps_per_core": 68.027,
+        "successes": 100,
+        "requests": 100,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 8,
+        "mbps": 5.306,
+        "p95_ms": 4269.982,
+        "cpu_cores": 0.143,
+        "mbps_per_core": 37.108,
+        "successes": 100,
+        "requests": 100,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt80-loss1-c8.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 8,
+        "mbps": 10.052,
+        "p95_ms": 2394.103,
+        "cpu_cores": 0.268,
+        "mbps_per_core": 37.508,
+        "successes": 50,
+        "requests": 50,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 8,
+        "mbps": 3.235,
+        "p95_ms": 6596.494,
+        "cpu_cores": 0.12,
+        "mbps_per_core": 26.956,
+        "successes": 50,
+        "requests": 50,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt80-loss1-quic1350.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1350",
+        "concurrency": 16,
+        "mbps": 18.233,
+        "p95_ms": 2261.325,
+        "cpu_cores": 0.209,
+        "mbps_per_core": 87.238,
+        "successes": 100,
+        "requests": 100,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt80-loss1-quic1452.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 16,
+        "mbps": 17.45,
+        "p95_ms": 2475.171,
+        "cpu_cores": 0.208,
+        "mbps_per_core": 83.895,
+        "successes": 100,
+        "requests": 100,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt80-loss2-quic1452.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 8,
+        "mbps": 4.701,
+        "p95_ms": 5022.803,
+        "cpu_cores": 0.156,
+        "mbps_per_core": 30.134,
+        "successes": 50,
+        "requests": 50,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt80-md1350.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1350",
+        "concurrency": 16,
+        "mbps": 33.789,
+        "p95_ms": 964.897,
+        "cpu_cores": 0.275,
+        "mbps_per_core": 122.87,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-2-io2-chunk65536-md1350",
+        "concurrency": 32,
+        "mbps": 51.681,
+        "p95_ms": 1712.964,
+        "cpu_cores": 0.344,
+        "mbps_per_core": 150.236,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-rtt80-md1452.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 16,
+        "mbps": 33.809,
+        "p95_ms": 966.674,
+        "cpu_cores": 0.242,
+        "mbps_per_core": 139.707,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 32,
+        "mbps": 54.41,
+        "p95_ms": 1459.461,
+        "cpu_cores": 0.351,
+        "mbps_per_core": 155.014,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 16,
+        "mbps": 36.496,
+        "p95_ms": 887.061,
+        "cpu_cores": 0.233,
+        "mbps_per_core": 156.633,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 32,
+        "mbps": 68.548,
+        "p95_ms": 897.725,
+        "cpu_cores": 0.202,
+        "mbps_per_core": 339.349,
+        "successes": 300,
+        "requests": 300,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ],
+    "wan-smoke.json": [
+      {
+        "config": "quic-2-io2-chunk65536-md1452",
+        "concurrency": 8,
+        "mbps": 33.141,
+        "p95_ms": 454.31,
+        "cpu_cores": 0.263,
+        "mbps_per_core": 126.013,
+        "successes": 100,
+        "requests": 100,
+        "errors": 0,
+        "warmup_errors": 0
+      },
+      {
+        "config": "legacy",
+        "concurrency": 8,
+        "mbps": 34.574,
+        "p95_ms": 455.153,
+        "cpu_cores": 0.597,
+        "mbps_per_core": 57.913,
+        "successes": 100,
+        "requests": 100,
+        "errors": 0,
+        "warmup_errors": 0
+      }
+    ]
+  }
+}

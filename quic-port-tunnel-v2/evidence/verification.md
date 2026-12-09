@@ -7,7 +7,7 @@
 - 环境：Windows 11 x64，20 个逻辑 CPU，JDK 11.0.24，Netty 4.2.18.Final（17 个 JAR，SHA-256 由 `scripts/prepare.ps1` 校验），Python 3.11，OpenSSL。
 - 远端：腾讯云 Ubuntu，Linux 6.8，2 vCPU，3723 MiB 内存，OpenJDK 17.0.21.1，Python 3.12.3，OpenSSL 3.0.13；测试期间同机生产服务保持运行。
 - 测试命令：`powershell -File scripts/test.ps1`（依赖校验 → 单元测试 → 独立进程 e2e）；远端用同一份 `build/classes`、`lib` 和脚本执行单元测试与 e2e。
-- 完整输出见 [test-results.txt](test-results.txt)（Windows，1 项单元 + 23 项 e2e 通过、1 项 `SO_REUSEPORT` SKIP）和 [remote-test-results.txt](remote-test-results.txt)（远端 Linux，24 项 e2e 全部通过），压力内存原始数据见 [pressure-memory.json](pressure-memory.json)，基准原始样本见 [loopback-benchmark.json](loopback-benchmark.json)；多连接对照见 [multi-connection-benchmark.json](multi-connection-benchmark.json)；远端新旧全量对比见 [remote-comparison.md](remote-comparison.md)，原始数据见 [remote-loopback-benchmark.json](remote-loopback-benchmark.json)、[remote-multi-connection-benchmark.json](remote-multi-connection-benchmark.json)、[remote-c32-benchmark.json](remote-c32-benchmark.json)；吞吐归因采样见 [remote-cpu-profile.json](remote-cpu-profile.json)、[remote-cpu-profile-long.json](remote-cpu-profile-long.json)、[remote-warm-benchmark.json](remote-warm-benchmark.json)，火焰图见 [flame/server.svg](flame/server.svg)、[flame/client.svg](flame/client.svg)；调优复测见 [remote-tuned-baseline-legacy.json](remote-tuned-baseline-legacy.json)、[remote-tuned-1350-c16.json](remote-tuned-1350-c16.json)、[remote-tuned-1350-c64.json](remote-tuned-1350-c64.json)、[remote-tuned-1452-c64.json](remote-tuned-1452-c64.json)、[remote-tuned-8192-c64.json](remote-tuned-8192-c64.json)、[remote-tuned-16384-c64.json](remote-tuned-16384-c64.json)。
+- 完整输出见 [test-results.txt](test-results.txt)（Windows，1 项单元 + 23 项 e2e 通过、1 项 `SO_REUSEPORT` SKIP）和 [remote-test-results.txt](remote-test-results.txt)（远端 Linux，24 项 e2e 全部通过），压力内存原始数据见 [pressure-memory.json](pressure-memory.json)，基准原始样本见 [loopback-benchmark.json](loopback-benchmark.json)；多连接对照见 [multi-connection-benchmark.json](multi-connection-benchmark.json)；远端新旧全量对比见 [remote-comparison.md](remote-comparison.md)，原始数据见 [remote-loopback-benchmark.json](remote-loopback-benchmark.json)、[remote-multi-connection-benchmark.json](remote-multi-connection-benchmark.json)、[remote-c32-benchmark.json](remote-c32-benchmark.json)；吞吐归因采样见 [remote-cpu-profile.json](remote-cpu-profile.json)、[remote-cpu-profile-long.json](remote-cpu-profile-long.json)、[remote-warm-benchmark.json](remote-warm-benchmark.json)，火焰图见 [flame/server.svg](flame/server.svg)、[flame/client.svg](flame/client.svg)；调优复测见 [remote-tuned-baseline-legacy.json](remote-tuned-baseline-legacy.json)、[remote-tuned-1350-c16.json](remote-tuned-1350-c16.json)、[remote-tuned-1350-c64.json](remote-tuned-1350-c64.json)、[remote-tuned-1452-c64.json](remote-tuned-1452-c64.json)、[remote-tuned-8192-c64.json](remote-tuned-8192-c64.json)、[remote-tuned-16384-c64.json](remote-tuned-16384-c64.json)；WAN MTU/netem 对照见 [wan-comparison.md](wan-comparison.md)、[wan-summary.json](wan-summary.json) 和 [wan/](wan/) 原始 JSON。
 
 ## 2. 任务验收矩阵
 
@@ -163,7 +163,7 @@ exit=0
 | 16 | 2.88× | 1.06× | 1.01× |
 | 32 | 2.68× | 1.04× | 1.13× |
 
-延迟和内存的同表数值见上：1–16 并发旧版 p95 为 58–87 ms，新版单连接为 94–198 ms；32 并发旧版 p95 559 ms，新版 1020–1470 ms。两端峰值 RSS 都在约 144–165 MiB，多连接没有显著抬高内存，4 连接客户端在 16 并发约 162.5 MiB。多连接收益不一致，不能按连接数线性扩展；调优前旧版在同机回环快约 2.5–2.9 倍，原因是旧版数据面用了多个 EventLoop/MUX 池，而当时服务端所有 QUIC 连接共用一个 UDP socket/EventLoop。调优后（§4.10）已用 `SO_REUSEPORT` 分担服务端 EventLoop，并把 `maxDatagram` 提到 16 KiB，QUIC 与旧版持平略优。
+延迟和内存的同表数值见上：1–16 并发旧版 p95 为 58–87 ms，新版单连接为 94–198 ms；32 并发旧版 p95 559 ms，新版 1020–1470 ms。两端峰值 RSS 都在约 144–165 MiB，多连接没有显著抬高内存，4 连接客户端在 16 并发约 162.5 MiB。多连接收益不一致，不能按连接数线性扩展；调优前旧版在同机回环快约 2.5–2.9 倍，原因是旧版数据面用了多个 EventLoop/MUX 池，而当时服务端所有 QUIC 连接共用一个 UDP socket/EventLoop。调优后（§4.10）已用 `SO_REUSEPORT` 分担服务端 EventLoop，并把 `maxDatagram` 提到 16 KiB；在回环/LAN 大 MTU 下 QUIC 与旧版持平略优，WAN MTU 见 §4.11。
 
 ### 4.6 远端多连接 500 样本复测
 
@@ -183,7 +183,7 @@ exit=0
 
 ### 4.8 调优前吞吐差距归因（远端 CPU 与 UDP 缓冲实验）
 
-> 本节是 1350 B、单连接、单服务端 EventLoop 的调优前基线。按本节结论实施的优化及复测见 §4.10：16 KiB 载荷 + 2 连接 + 2 个服务端 EventLoop 已达 628.2 Mbps，与旧版持平略优。
+> 本节是 1350 B、单连接、单服务端 EventLoop 的调优前基线。按本节结论实施的优化及复测见 §4.10：16 KiB 载荷 + 2 连接 + 2 个服务端 EventLoop 在回环/LAN 大 MTU 下已达 628.2 Mbps，与旧版持平略优；WAN MTU 结果见 §4.11。
 
 在远端用 `scripts/profile_remote.py` 从 `/proc/<pid>/stat` 和 `/proc/<pid>/task/*/stat` 采样服务端/客户端进程及线程 CPU 时间。为排除 JIT 编译干扰，先跑 1500 请求预热，再采 1000 请求；16 并发、128 KiB 的单轮结果：
 
@@ -258,15 +258,35 @@ EventLoop 内部按叶子帧归类：
 2. **批量读写不是主因**：`tcpChunk` 16K→64K 在该负载下无收益（−1.6% 属轮次噪声），但 40 MiB 双向背压 E2E 通过；保留批量写和 `maxMessagesPerRead(4)` 作为高吞吐下的系统调用摊销手段。
 3. **大 UDP 载荷是决定性因素**：1350→8192→16384 分别再提升 66.4% / 26.0%。128 KiB 从约 97 个 QUIC 包降到约 8 个，直接摊薄了 `recvfrom`、`sendto`、quiche 解析/解密、Netty 逐包交付和本地 TCP `write` 的次数；CPU 总量几乎不变，吞吐却成倍上升。这与 §4.8–§4.9 的逐包成本归因一致。
 4. **32 KiB 回落**：同配置 `maxDatagram=32768` 为 536.5 Mbps / 1.659 核 / 323.4 Mbps/核，低于 16 KiB；更大 UDP 载荷可能触发 IP 分片/重组或 quiche 内部批量开销，未继续放大。
-5. **与旧版关系已反转**：调优后 QUIC 16 KiB 为 628.2 Mbps、390.7 Mbps/核，旧版对照 605.1 Mbps、352.6 Mbps/核；QUIC 吞吐 +3.8%，每核效率 +10.8%，p95 95.3 ms 对 95.6 ms。未调优基线为 256.4 Mbps；从基线到 16 KiB，吞吐 2.45 倍、每核效率 2.21 倍。2 vCPU 与其他容器争用明显，16 KiB 同配置后续轮次在 540–628 Mbps 波动；表中数字与旧版取自同一时间窗口，方向（QUIC 追平/略优）在多次运行中成立，但绝对容量应以多轮中位数复核。
+5. **回环/LAN 大 MTU 下与旧版关系已反转**：调优后 QUIC 16 KiB 为 628.2 Mbps、390.7 Mbps/核，旧版对照 605.1 Mbps、352.6 Mbps/核；QUIC 吞吐 +3.8%，每核效率 +10.8%，p95 95.3 ms 对 95.6 ms。未调优基线为 256.4 Mbps；从基线到 16 KiB，吞吐 2.45 倍、每核效率 2.21 倍。2 vCPU 与其他容器争用明显，16 KiB 同配置后续轮次在 540–628 Mbps 波动；表中数字与旧版取自同一时间窗口，方向（QUIC 追平/略优）在多次运行中成立，但绝对容量应以多轮中位数复核。
 
 适用边界：16 KiB/8 KiB `maxDatagram` 只在回环或 MTU ≥ 16 KiB 的 LAN 可用；以太网/WAN 路径必须保持 1350 或 1452，否则 QUIC 包会被 IP 分片，反而丢包/退化。`maxDatagram` 必须两端同时配置且不超过路径 MTU。原始数据见 [remote-tuned-baseline-legacy.json](remote-tuned-baseline-legacy.json)、[remote-tuned-1350-c16.json](remote-tuned-1350-c16.json)、[remote-tuned-1350-c64.json](remote-tuned-1350-c64.json)、[remote-tuned-1452-c64.json](remote-tuned-1452-c64.json)、[remote-tuned-8192-c64.json](remote-tuned-8192-c64.json)、[remote-tuned-16384-c64.json](remote-tuned-16384-c64.json)。
+
+### 4.11 WAN 条件复测：MTU 1500 + netem 时延/丢包
+
+§4.10 的 628 Mbps 依赖回环 65536 MTU。为回答“生产 WAN 是否更快”，把 `lo` MTU 固定为 1500，并用 `tc netem` 加时延/丢包；只影响回环，生产服务未停用。完整方法、表格和边界见 [wan-comparison.md](wan-comparison.md)，原始数据见 [wan-summary.json](wan-summary.json) 与 [wan/](wan/)。
+
+关键结果（128 KiB 回显，32 并发）：
+
+| RTT | QUIC 1350/1452 Mbps | 旧版 TCP Mbps |
+| ---: | ---: | ---: |
+| 0 ms | 226.9 / 201.1 | **505.6** |
+| 40 ms | 93.8 / 91.8 | **133.8** |
+| 80 ms | 51.7 / 54.4 | **68.5** |
+| 160 ms | 22.4 / 27.2 | **34.3** |
+
+- 干净链路、MTU 1500：旧版 TCP 在 32 并发下仍快 1.3–2.5 倍；16 并发、≥80 ms RTT 时接近持平。QUIC 的 p95 在高并发/高 RTT 下更差。
+- 丢包（RTT 80 ms、8 并发）：0.5% 丢包 QUIC 13.2 vs 旧版 5.3 Mbps；1% 丢包 QUIC 10.1 vs 旧版 3.2 Mbps。旧版在 1% 丢包、16 并发下超过 10 分钟未完成；QUIC 同条件完成约 17.5 Mbps。丢包场景 QUIC 明显占优。本轮之后压测脚本已加入默认 30 s 单请求硬超时（`--timeout`），超时计入错误并继续，避免整轮挂起。
+- 大 `maxDatagram` 在 MTU 1500 下会 IP 分片：8192/16384 在 RTT 40 ms、16 并发约 57–59 Mbps，CPU 约 1.2 核；1452 为 66.1 Mbps、0.488 核。WAN 不应超过路径 MTU。
+- 多连接、服务端 `ioThreads=2`、`tcpChunk` 64K 在 WAN RTT 下只有约 5–7% 的边际收益，不能改变“干净链路上 TCP 吞吐更高”的结论。
+
+因此：QUIC 调优在回环/LAN 大 MTU 下可以追平/略优；在 WAN MTU 且无丢包时旧版 TCP 仍更快；在丢包链路下 QUIC 更好。协议选择取决于链路质量。
 
 ## 5. 已知限制
 
 - `DatagramAdmission` 通过反射读取 pinned Netty 4.2.18 的 native quiche 连接字段，因为该版本默认 DATAGRAM 写 promise 在发送队列满时可能报成功。升级 Netty 必须重新验证。
 - UDP 的关联/会话预算限制应用侧在途包；native 队列的硬上限仍由 quiche 的 32 包发送队列提供。
 - 首版不实现 MUX 实例复用、UDP 分片、连接迁移、动态映射刷新和管理界面。
-- 客户端每条连接绑定一个 EventLoop；服务端 `ioThreads=1` 时所有连接共用一个 UDP socket/EventLoop，`ioThreads>1` 时用 `SO_REUSEPORT` 按 EventLoop 分担，但要求 Linux + JDK 17，且一条连接仍固定在一个 EventLoop 上。每条连接独立 TCP 预算/配额，客户端总内存上界约为连接数乘以单连接预算。远端 2 vCPU 回环调优后（2 连接、2 个服务端 EventLoop、16 KiB `maxDatagram`）QUIC 达 628.2 Mbps，与旧版 605.1 Mbps 持平略优；但 16 KiB 依赖大 MTU 路径，WAN 仍应使用 1350/1452，公网收益未验证。
+- 客户端每条连接绑定一个 EventLoop；服务端 `ioThreads=1` 时所有连接共用一个 UDP socket/EventLoop，`ioThreads>1` 时用 `SO_REUSEPORT` 按 EventLoop 分担，但要求 Linux + JDK 17，且一条连接仍固定在一个 EventLoop 上。每条连接独立 TCP 预算/配额，客户端总内存上界约为连接数乘以单连接预算。远端 2 vCPU 回环调优后（2 连接、2 个服务端 EventLoop、16 KiB `maxDatagram`）QUIC 达 628.2 Mbps，与旧版 605.1 Mbps 持平略优；但 16 KiB 依赖大 MTU 路径。MTU 1500 + netem 复测（§4.11）显示：干净链路 32 并发下旧版 TCP 仍快 1.3–2.5 倍，0.5–1% 丢包下 QUIC 快 2.5–3.2 倍；WAN 应使用 1350/1452，真实公网仍需跨机验证。
 - 多连接基准在本机 Windows 回环和远端 2 vCPU 回环完成；跨节点、高 RTT/丢包条件下独立拥塞窗口的收益尚未采集。生产机只开放 UDP 9090 且被既有服务占用，旧版 TCP 无公平公网入口，本轮未做公网新旧对照。
 - 跨公网只完成了一轮 UDP 9090 的冒烟基准，未做不同 RTT/丢包条件下的受控对照；测试后生产实例的可用带宽明显下降，公网数字方差大，不能作为容量结论。设计 §9 要求的受控链路对照仍未采集。

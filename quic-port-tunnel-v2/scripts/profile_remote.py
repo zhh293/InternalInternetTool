@@ -74,21 +74,24 @@ class CpuWindow:
         return result
 
 
-def observed(remote, payload):
+def observed(remote, payload, timeout):
     try:
-        return benchmark.sample(remote, payload), None
+        return benchmark.sample(remote, payload, timeout), None
+    except TimeoutError:
+        return None, "timeout"
     except (OSError, EOFError, AssertionError) as error:
         return None, type(error).__name__
 
 
-def measure(remote, pids, concurrency, payload, requests, warmup_requests=0):
+def measure(remote, pids, concurrency, payload, requests, warmup_requests=0,
+            timeout=benchmark.DEFAULT_REQUEST_TIMEOUT):
     with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
-        warmup = list(pool.map(lambda _: observed(remote, payload), range(concurrency)))
-        warmup += list(pool.map(lambda _: observed(remote, payload), range(warmup_requests)))
+        warmup = list(pool.map(lambda _: observed(remote, payload, timeout), range(concurrency)))
+        warmup += list(pool.map(lambda _: observed(remote, payload, timeout), range(warmup_requests)))
         monitor = CpuWindow(pids)
         monitor.begin()
         started = time.perf_counter()
-        outcomes = list(pool.map(lambda _: observed(remote, payload), range(requests)))
+        outcomes = list(pool.map(lambda _: observed(remote, payload, timeout), range(requests)))
         wall = time.perf_counter() - started
         cpu = monitor.end()
     times = [duration for duration, error in outcomes if error is None]
@@ -102,7 +105,9 @@ def measure(remote, pids, concurrency, payload, requests, warmup_requests=0):
         "p95_ms": 1000 * benchmark.percentile(times, .95) if times else None,
         "p99_ms": 1000 * benchmark.percentile(times, .99) if times else None,
         "errors": errors,
+        "timeouts": errors.count("timeout"),
         "warmup_errors": [error for _, error in warmup if error is not None],
+        "request_timeout_seconds": timeout,
         "cpu": cpu,
     }
 
@@ -159,8 +164,12 @@ def main():
     parser.add_argument("--server-io", type=int, default=1)
     parser.add_argument("--tcp-chunk", type=int, default=0)
     parser.add_argument("--max-datagram", type=int, default=0)
+    parser.add_argument("--timeout", type=float, default=benchmark.DEFAULT_REQUEST_TIMEOUT,
+                        help="hard per-request deadline in seconds")
     parser.add_argument("--skip-legacy", action="store_true")
     args = parser.parse_args()
+    if args.timeout <= 0:
+        parser.error("timeout must be positive")
     payload = (bytes(range(256)) * 4) * args.payload_kib
     run_root = Path(tempfile.mkdtemp(prefix="profile-", dir=TMP))
     print(f"Artifacts: {run_root}", flush=True)
@@ -168,7 +177,8 @@ def main():
     if args.pathstats_ms > 0:
         e2e.ENV["JAVA_TOOL_OPTIONS"] = f"-Dtunnel.pathstats.ms={args.pathstats_ms}"
     report = {"host": os.uname().nodename, "logical_cpus": os.cpu_count(),
-              "payload_kib": args.payload_kib, "requests": args.requests, "results": {}}
+              "payload_kib": args.payload_kib, "requests": args.requests,
+              "request_timeout_seconds": args.timeout, "results": {}}
     with EchoServer((HOST, 0), Echo) as origin:
         import threading
         thread = threading.Thread(target=origin.serve_forever, daemon=True)
@@ -191,7 +201,8 @@ def main():
                         await_log(client_log, "client=office state=READY session=", count=count)
                         ready_by_echo(public)
                         report["results"][name] = {
-                            "measurements": [measure(public, (server.pid, client.pid), c, payload, args.requests, args.warmup)
+                            "measurements": [measure(public, (server.pid, client.pid), c, payload, args.requests,
+                                                    args.warmup, args.timeout)
                                              for c in args.concurrency],
                             "server_pathstats": pathstats(server_log),
                             "client_pathstats": pathstats(client_log),
@@ -212,7 +223,8 @@ def main():
                 with legacy_process(run, "client") as client:
                     ready_by_echo(public)
                     report["results"]["legacy"] = {
-                        "measurements": [measure(public, (server.pid, client.pid), c, payload, args.requests, args.warmup)
+                        "measurements": [measure(public, (server.pid, client.pid), c, payload, args.requests,
+                                                args.warmup, args.timeout)
                                          for c in args.concurrency],
                     }
         finally:
