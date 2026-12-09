@@ -18,6 +18,11 @@ import tunnel.quic.protocol.MappingSpec;
 import tunnel.quic.protocol.Open;
 import tunnel.quic.protocol.OpenResult;
 
+import tunnel.quic.bootstrap.Settings;
+import tunnel.quic.server.session.SessionRegistry;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -26,16 +31,77 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 
-/** T01/T02 单元验收。 */
+/** T01/T02/T09 单元验收。 */
 public final class UnitTest {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         fixtures();
         malformed();
         rawHandoff();
         prematureOpenBytes();
         datagramHeader();
         filters();
-        System.out.println("PASS codec fixtures, framing, malformed input, raw handoff, DATAGRAM header, SPI");
+        settingsAndRegistry();
+        System.out.println("PASS codec fixtures, framing, malformed input, raw handoff, DATAGRAM header, SPI,"
+                + " multi-connection settings and session limits");
+    }
+
+    private static void settingsAndRegistry() throws Exception {
+        Path dir = Files.createTempDirectory("unit-settings");
+        Files.writeString(dir.resolve("token"), "secret");
+        Path clientFile = dir.resolve("client.yml");
+        Files.writeString(clientFile, "server:\n"
+                + "  endpoint: 127.0.0.1:7443\n"
+                + "  trustedPublicKeyFile: public.pem\n"
+                + "  clientId: office\n"
+                + "  credentialFile: token\n"
+                + "  connections: 3\n"
+                + "mappings:\n"
+                + "  - id: website\n"
+                + "    protocol: tcp\n"
+                + "    remotePort: 18080\n"
+                + "    localAddress: 127.0.0.1:8080\n");
+        Settings.Client client = new Settings.Client(clientFile);
+        check(client.connections == 3);
+        check(client.ioThreads() == 3);
+        check(client.limits.sessionsPerClient == 1);
+        check(client.limits.maxDatagram == 1350);
+        check(client.limits.tcpChunk == 16384);
+        Path serverFile = dir.resolve("server.yml");
+        Files.writeString(serverFile, "listen: 127.0.0.1:7443\n"
+                + "bindAddress: 127.0.0.1\n"
+                + "identityFile: identity.p12\n"
+                + "clients:\n"
+                + "  office:\n"
+                + "    credentialFile: token\n"
+                + "    protocols: [tcp]\n"
+                + "    ports: [18080]\n"
+                + "limits:\n"
+                + "  sessionsPerClient: 4\n"
+                + "  ioThreads: 2\n"
+                + "  maxDatagram: 16384\n"
+                + "  tcpChunk: 65536\n");
+        Settings.Server server = new Settings.Server(serverFile);
+        check(server.limits.sessionsPerClient == 4);
+        check(server.ioThreads() == 2);
+        check(server.limits.maxDatagram == 16384);
+        check(server.limits.tcpChunk == 65536);
+
+        SessionRegistry registry = new SessionRegistry(3);
+        check(registry.register("office", null));
+        check(registry.register("office", null));
+        check(registry.register("office", null));
+        check(!registry.register("office", null));
+        check(registry.size() == 3 && registry.clientCount() == 1);
+        registry.remove("office", null);
+        check(registry.size() == 2);
+        check(registry.sessions("office").size() == 2);
+        registry.remove("office", null);
+        registry.remove("office", null);
+        check(registry.size() == 0 && registry.clientCount() == 0);
+        Files.deleteIfExists(serverFile);
+        Files.deleteIfExists(clientFile);
+        Files.deleteIfExists(dir.resolve("token"));
+        Files.deleteIfExists(dir);
     }
 
     private static void fixtures() {

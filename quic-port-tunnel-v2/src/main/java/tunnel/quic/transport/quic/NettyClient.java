@@ -6,6 +6,8 @@ import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelInitializer;
 import io.netty.channel.ChannelOption;
+import io.netty.channel.EventLoop;
+import io.netty.channel.FixedRecvByteBufAllocator;
 import io.netty.channel.socket.nio.NioDatagramChannel;
 import io.netty.handler.codec.quic.QuicChannel;
 import io.netty.handler.codec.quic.QuicClientCodecBuilder;
@@ -30,15 +32,25 @@ public final class NettyClient {
     }
 
     public ChannelFuture socket() {
+        return socket(runtime.loop);
+    }
+
+    /** 把 UDP socket 固定到指定 EventLoop，使连接内状态只在该线程修改。R09 */
+    public ChannelFuture socket(EventLoop owner) {
         QuicClientCodecBuilder builder = QuicChannelAdapter.client(new QuicClientCodecBuilder(), limits)
                 .sslContext(tls);
-        return new Bootstrap()
-                .group(runtime.group)
+        Bootstrap bootstrap = new Bootstrap()
+                .group(owner)
                 .channel(NioDatagramChannel.class)
                 .option(ChannelOption.SO_RCVBUF, 4 * 1024 * 1024)
                 .option(ChannelOption.SO_SNDBUF, 4 * 1024 * 1024)
-                .handler(builder.build())
-                .bind(0);
+                .handler(builder.build());
+        // Netty's datagram default is 2048; enlarge it only when QUIC packets can exceed that.
+        if (limits.maxDatagram > 2048) {
+            bootstrap.option(ChannelOption.RCVBUF_ALLOCATOR,
+                    new FixedRecvByteBufAllocator(NettyServer.receiveBuffer(limits.maxDatagram)));
+        }
+        return bootstrap.bind(0);
     }
 
     public Future<QuicChannel> connect(Channel socket, InetSocketAddress endpoint,

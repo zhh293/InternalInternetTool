@@ -60,7 +60,7 @@ public abstract class Mux {
     }
 
     final void begin() {
-        openTimer = session.runtime().after(session.limits().openMillis, () -> reject(ErrorCode.CONNECT_TIMEOUT));
+        openTimer = session.after(session.limits().openMillis, () -> reject(ErrorCode.CONNECT_TIMEOUT));
     }
 
     /** 创建本地通道并连到目标；成功后在 EventLoop 上调用 {@link #openSucceeded()}. */
@@ -103,7 +103,7 @@ public abstract class Mux {
 
     protected final void beginFinDeadline() {
         if (finTimer == null) {
-            finTimer = session.runtime().after(session.limits().drainMillis, () -> finish("fin_timeout", true));
+            finTimer = session.after(session.limits().drainMillis, () -> finish("fin_timeout", true));
         }
     }
 

@@ -1,6 +1,7 @@
 package tunnel.quic.server.forward;
 
 import io.netty.buffer.ByteBuf;
+import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
@@ -28,17 +29,17 @@ public final class UdpAssociation implements ServerFlow {
     private final PortBinding binding;
     private final InetSocketAddress visitor;
     private final Settings.Limits limits;
-    private QuicStreamChannel stream;
-    private long streamId = -1;
-    private boolean ready;
-    private boolean closed;
+    private volatile QuicStreamChannel stream;
+    private volatile long streamId = -1;
+    private volatile boolean ready;
+    private volatile boolean closed;
     private Codec.Decoder decoder;
     private ChannelHandler handshake;
-    private ByteBuf first;
-    private int firstCharge;
-    private Timeout openTimer;
-    private Timeout idleTimer;
-    private long activity;
+    private volatile ByteBuf first;
+    private volatile int firstCharge;
+    private volatile Timeout openTimer;
+    private volatile Timeout idleTimer;
+    private volatile long activity;
     public int udpPackets;
     public int udpBytes;
 
@@ -49,7 +50,7 @@ public final class UdpAssociation implements ServerFlow {
         this.limits = session.limits();
     }
 
-    public void start(ByteBuf firstPacket) {
+    public synchronized void start(ByteBuf firstPacket) {
         if (!binding.published() || session.closed() || session.draining()) {
             firstPacket.release();
             return;
@@ -63,7 +64,7 @@ public final class UdpAssociation implements ServerFlow {
             finish("oversize_first", true);
             return;
         }
-        openTimer = session.runtime().after(limits.openMillis, () -> finish("open_timeout", true));
+        openTimer = session.runtime().after(ownerLoop(), limits.openMillis, () -> finish("open_timeout", true));
         session.connection().createStream(QuicStreamType.BIDIRECTIONAL,
                 new io.netty.channel.ChannelInitializer<QuicStreamChannel>() {
                     @Override
@@ -101,7 +102,7 @@ public final class UdpAssociation implements ServerFlow {
         return true;
     }
 
-    public void offer(ByteBuf packet) {
+    public synchronized void offer(ByteBuf packet) {
         if (closed) {
             packet.release();
             return;
@@ -114,7 +115,7 @@ public final class UdpAssociation implements ServerFlow {
         send(packet);
     }
 
-    private void send(ByteBuf packet) {
+    private synchronized void send(ByteBuf packet) {
         try {
             int bytes = packet.readableBytes() + 8;
             if (!permitted(bytes)) {
@@ -150,10 +151,10 @@ public final class UdpAssociation implements ServerFlow {
     }
 
     private boolean permitted(int bytes) {
-        return bytes <= session.datagramLimit() && bytes <= QuicChannelAdapter.MAX_DATAGRAM;
+        return session.datagramLimit() > 0 && bytes <= session.datagramLimit();
     }
 
-    private void accept() {
+    private synchronized void accept() {
         if (closed) return;
         session.runtime().cancel(openTimer);
         openTimer = null;
@@ -189,7 +190,7 @@ public final class UdpAssociation implements ServerFlow {
         trace("ready");
     }
 
-    private void solveFirst() {
+    private synchronized void solveFirst() {
         if (first == null) return;
         ByteBuf packet = first;
         first = null;
@@ -214,7 +215,7 @@ public final class UdpAssociation implements ServerFlow {
         }
     }
 
-    public void receiveDatagram(ByteBuf payload) {
+    public synchronized void receiveDatagram(ByteBuf payload) {
         try {
             if (closed || !ready) {
                 session.metrics().count("udp.drop.opening");
@@ -223,8 +224,24 @@ public final class UdpAssociation implements ServerFlow {
             int bytes = payload.readableBytes() + 8;
             if (!session.reserveDatagram(this, bytes)) return;
             try {
-                if (UdpSocket.send(binding.listener(), payload, visitor)) touch();
-                else session.metrics().count("udp.drop.socket");
+                Channel listener = binding.listener();
+                if (listener != null && !listener.eventLoop().inEventLoop()) {
+                    ByteBuf copy = payload.retainedDuplicate();
+                    listener.eventLoop().execute(() -> {
+                        try {
+                            if (!closed && UdpSocket.send(listener, copy, visitor)) touch();
+                            else session.metrics().count("udp.drop.socket");
+                        } catch (IOException error) {
+                            session.metrics().count("udp.drop.socket");
+                        } finally {
+                            copy.release();
+                        }
+                    });
+                } else if (listener != null && UdpSocket.send(listener, payload, visitor)) {
+                    touch();
+                } else {
+                    session.metrics().count("udp.drop.socket");
+                }
             } catch (IOException error) {
                 session.metrics().count("udp.drop.socket");
             } finally {
@@ -275,13 +292,18 @@ public final class UdpAssociation implements ServerFlow {
         handshake = null;
     }
 
+    private io.netty.channel.EventLoop ownerLoop() {
+        Channel listener = binding.listener();
+        return listener == null ? session.connection().eventLoop() : listener.eventLoop();
+    }
+
     private void touch() {
         activity = System.nanoTime();
     }
 
     private void expireLater(long delay) {
         if (closed) return;
-        idleTimer = session.runtime().after(delay, () -> {
+        idleTimer = session.runtime().after(ownerLoop(), delay, () -> {
             if (closed) return;
             long idle = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - activity);
             if (idle >= limits.udpIdleMillis) finish("udp_idle", false);
@@ -297,7 +319,7 @@ public final class UdpAssociation implements ServerFlow {
     }
 
     @Override
-    public void finish(String reason, boolean reset) {
+    public synchronized void finish(String reason, boolean reset) {
         if (closed) return;
         closed = true;
         session.runtime().cancel(openTimer);

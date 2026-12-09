@@ -59,8 +59,8 @@ def web_run(run, origin, pool):
     web.mkdir()
     for name in ("identity.p12", "public.pem"):
         shutil.copyfile(run / name, web / name)
-    public = port(socket.SOCK_STREAM)
-    write_config(web, port(socket.SOCK_DGRAM), public, public, origin, port(socket.SOCK_DGRAM))
+    public = tcp_port(origin)
+    write_config(web, quic_port(public), public, public, origin, port(socket.SOCK_DGRAM))
     config = web / "client.yml"
     yaml = config.read_text(encoding="ascii")
     config.write_text(yaml[:yaml.index("  - id: dns")] + yaml[yaml.index("limits:"):], encoding="ascii")
@@ -113,6 +113,41 @@ def port(kind):
     with socket.socket(type=kind) as sock:
         sock.bind((HOST, 0))
         return sock.getsockname()[1]
+
+
+def quic_port(*avoid):
+    """UDP and TCP ephemeral probes can return the same number; keep QUIC distinct."""
+    while True:
+        candidate = port(socket.SOCK_DGRAM)
+        if candidate not in avoid:
+            return candidate
+
+
+def tcp_port(*avoid):
+    """Keep a published TCP/UDP number away from already-bound origin sockets."""
+    while True:
+        candidate = port(socket.SOCK_STREAM)
+        if candidate not in avoid:
+            return candidate
+
+
+def dual_port(*avoid):
+    """Find one number free for both TCP and UDP; Windows excludes UDP ranges."""
+    while True:
+        candidate = tcp_port(*avoid)
+        with socket.socket(type=socket.SOCK_DGRAM) as probe:
+            try:
+                probe.bind((HOST, candidate))
+            except OSError:
+                continue
+        return candidate
+
+
+def udp_port(*avoid):
+    while True:
+        candidate = port(socket.SOCK_DGRAM)
+        if candidate not in avoid:
+            return candidate
 
 
 @contextlib.contextmanager
@@ -203,6 +238,165 @@ def port_is_free(number):
         probe.bind((HOST, number))
 
 
+def multi_connection(run, local_tcp, local_udp):
+    multi = run / "multi"
+    multi.mkdir()
+    for name in ("identity.p12", "public.pem"):
+        shutil.copyfile(run / name, multi / name)
+    public = dual_port(local_tcp, local_udp)
+    write_config(multi, quic_port(public), public, public, local_tcp, local_udp)
+    client_cfg = multi / "client.yml"
+    yaml = client_cfg.read_text(encoding="ascii")
+    client_cfg.write_text(yaml.replace("  clientId: office", "  clientId: office\n  connections: 4"),
+                          encoding="ascii")
+    server_cfg = multi / "server.yml"
+    yaml = server_cfg.read_text(encoding="ascii")
+    server_cfg.write_text(yaml.replace("limits:\n  heartbeatMillis: 250",
+                                       "limits:\n  sessionsPerClient: 4\n  heartbeatMillis: 250"),
+                          encoding="ascii")
+    server_log, client_log = multi / "server.log", multi / "client.log"
+    with process("server", server_cfg, server_log):
+        await_log(server_log, "server=LISTENING")
+        with process("client", client_cfg, client_log):
+            await_log(client_log, "client=office state=READY session=", count=4)
+            import re
+            threads = set(re.findall(r"thread=(\S+)", client_log.read_text(encoding="utf-8", errors="replace")))
+            assert len(threads) == 4, threads
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as visitors:
+                futures = [visitors.submit(tcp_call, public, secrets.token_bytes(64 * 1024)) for _ in range(8)]
+                for future in futures:
+                    future.result()
+            time.sleep(0.3)
+            metrics = pressure.metrics(server_log)
+            assert metrics.get("bindings") == 2, metrics
+            assert metrics.get("sessions") == 4, metrics
+            served = {key for key, value in metrics.items()
+                      if key.startswith("served.tcp.") and value > 0}
+            assert len(served) >= 3, metrics
+            print(f"PASS four QUIC links share one TCP/UDP binding, {len(served)} sessions served visitors",
+                  flush=True)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            metrics = pressure.metrics(server_log)
+            if metrics.get("bindings", -1) == 0 and metrics.get("sessions", -1) == 0:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(f"multi-connection port group did not release: {metrics}")
+    print("PASS last link exit releases the shared binding and all sessions", flush=True)
+
+
+def multi_server_parallel(run, local_tcp, local_udp):
+    """服务端多 UDP socket/EventLoop 与客户端多连接共同分担数据面。R09"""
+    if os.name == "nt":
+        print("SKIP server multi-eventloop: SO_REUSEPORT is unavailable on this JDK", flush=True)
+        return
+    group = run / "server-multi"
+    group.mkdir()
+    for name in ("identity.p12", "public.pem"):
+        shutil.copyfile(run / name, group / name)
+    public = dual_port(local_tcp, local_udp)
+    write_config(group, quic_port(public), public, public, local_tcp, local_udp)
+    server_cfg = group / "server.yml"
+    yaml = server_cfg.read_text(encoding="ascii")
+    server_cfg.write_text(yaml.replace("limits:\n  heartbeatMillis: 250",
+                                       "limits:\n  sessionsPerClient: 8\n  ioThreads: 2\n  heartbeatMillis: 250"),
+                          encoding="ascii")
+    client_cfg = group / "client.yml"
+    yaml = client_cfg.read_text(encoding="ascii")
+    client_cfg.write_text(yaml.replace("  clientId: office", "  clientId: office\n  connections: 8"),
+                          encoding="ascii")
+    server_log, client_log = group / "server.log", group / "client.log"
+    with process("server", server_cfg, server_log):
+        await_log(server_log, "server=LISTENING listeners=2")
+        with process("client", client_cfg, client_log):
+            await_log(client_log, "client=office state=READY session=", count=8, timeout=25)
+            import re
+            threads = set(re.findall(r"thread=(\S+)", server_log.read_text(encoding="utf-8", errors="replace")))
+            assert len(threads) >= 2, threads
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as visitors:
+                futures = [visitors.submit(tcp_call, public, secrets.token_bytes(64 * 1024)) for _ in range(8)]
+                for future in futures:
+                    future.result()
+            for _ in range(2):
+                with socket.socket(type=socket.SOCK_DGRAM) as visitor:
+                    visitor.settimeout(5)
+                    payload = secrets.token_bytes(512)
+                    visitor.sendto(payload, (HOST, public))
+                    assert visitor.recvfrom(2048)[0] == payload
+            time.sleep(0.3)
+            metrics = pressure.metrics(server_log)
+            assert metrics.get("sessions") == 8, metrics
+            assert metrics.get("bindings") == 2, metrics
+            print(f"PASS server uses {len(threads)} QUIC EventLoops and serves TCP/UDP across them",
+                  flush=True)
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            metrics = pressure.metrics(server_log)
+            if metrics.get("bindings", -1) == 0 and metrics.get("sessions", -1) == 0:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(f"server multi-eventloop did not release: {metrics}")
+
+
+def multi_owner_exit(run, local_tcp, local_udp):
+    """端口组创建者退出后，剩余会话必须继续服务新的 TCP/UDP 访客。R09"""
+    group = run / "owner-exit"
+    group.mkdir()
+    for name in ("identity.p12", "public.pem"):
+        shutil.copyfile(run / name, group / name)
+    public = dual_port(local_tcp, local_udp)
+    write_config(group, quic_port(public), public, public, local_tcp, local_udp)
+    server_cfg = group / "server.yml"
+    yaml = server_cfg.read_text(encoding="ascii")
+    server_cfg.write_text(yaml.replace("limits:\n  heartbeatMillis: 250",
+                                       "limits:\n  sessionsPerClient: 4\n  heartbeatMillis: 250"),
+                          encoding="ascii")
+    base = (group / "client.yml").read_text(encoding="ascii")
+    first_cfg, second_cfg = group / "client-a.yml", group / "client-b.yml"
+    first_cfg.write_text(base.replace("  clientId: office", "  clientId: office\n  connections: 2"),
+                         encoding="ascii")
+    second_cfg.write_text(base.replace("  clientId: office", "  clientId: office\n  connections: 2"),
+                          encoding="ascii")
+    server_log, first_log, second_log = group / "server.log", group / "client-a.log", group / "client-b.log"
+
+    def wait_metrics(predicate, message):
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            current = pressure.metrics(server_log)
+            if predicate(current):
+                return current
+            time.sleep(0.05)
+        raise AssertionError(f"{message}: {pressure.metrics(server_log)}")
+
+    with process("server", server_cfg, server_log):
+        await_log(server_log, "server=LISTENING")
+        with process("client", first_cfg, first_log) as first:
+            await_log(first_log, "client=office state=READY session=", count=2)
+            with process("client", second_cfg, second_log):
+                await_log(second_log, "client=office state=READY session=", count=2)
+                wait_metrics(lambda m: m.get("sessions") == 4 and m.get("bindings") == 2,
+                             "two clients did not share the port group")
+                first.terminate()
+                first.wait(timeout=10)
+                wait_metrics(lambda m: m.get("sessions") == 2 and m.get("bindings") == 2,
+                             "port group did not survive the creator exit")
+                for _ in range(2):
+                    tcp_call(public, secrets.token_bytes(4096))
+                for _ in range(2):
+                    with socket.socket(type=socket.SOCK_DGRAM) as visitor:
+                        visitor.settimeout(5)
+                        payload = secrets.token_bytes(512)
+                        visitor.sendto(payload, (HOST, public))
+                        assert visitor.recvfrom(2048)[0] == payload
+                print("PASS remaining links serve TCP and UDP after the port-group creator exits",
+                      flush=True)
+        wait_metrics(lambda m: m.get("bindings", -1) == 0 and m.get("sessions", -1) == 0,
+                     "port group did not release after both clients exit")
+    print("PASS creator-exit cleanup leaves no binding or session", flush=True)
+
+
 def registration_faults(run, tcp, udp):
     normal = (run / "client.yml").read_text(encoding="ascii")
     (run / "wrong.token").write_text(secrets.token_hex(32), encoding="ascii")
@@ -259,10 +453,11 @@ def tcp_capacity_and_refusal(run, local_good):
     constrained.mkdir()
     for name in ("identity.p12", "public.pem"):
         shutil.copyfile(run / name, constrained / name)
-    tcp, udp, refused = [port(socket.SOCK_STREAM) for _ in range(3)]
+    tcp, refused = [port(socket.SOCK_STREAM) for _ in range(2)]
+    udp = udp_port(tcp, refused)
     if len({tcp, udp, refused}) != 3:
         raise AssertionError("fixture ports overlap")
-    write_config(constrained, port(socket.SOCK_DGRAM), tcp, udp, local_good, port(socket.SOCK_DGRAM))
+    write_config(constrained, quic_port(tcp, udp), tcp, udp, local_good, port(socket.SOCK_DGRAM))
     server_cfg = constrained / "server.yml"
     client_cfg = constrained / "client.yml"
     client_yaml = client_cfg.read_text(encoding="ascii")
@@ -319,7 +514,8 @@ def main():
         pool.submit(pressure_origin.serve_forever)
         pool.submit(http_origin.serve_forever)
         try:
-            quic, tcp = port(socket.SOCK_DGRAM), port(socket.SOCK_STREAM)
+            tcp = dual_port(tcp_origin.server_address[1], udp_origin.server_address[1])
+            quic = quic_port(tcp)
             udp = tcp
             write_config(run, quic, tcp, udp, tcp_origin.server_address[1], udp_origin.server_address[1])
             server_log, client_log = run / "server.log", run / "client.log"
@@ -364,8 +560,11 @@ def main():
                             print("PASS server process loss, re-authentication and port rebind")
             web_run(run, http_origin.server_address[1], pool)
             tcp_capacity_and_refusal(run, tcp_origin.server_address[1])
-            stress_port = port(socket.SOCK_STREAM)
-            quic_stress = port(socket.SOCK_DGRAM)
+            multi_connection(run, tcp_origin.server_address[1], udp_origin.server_address[1])
+            multi_server_parallel(run, tcp_origin.server_address[1], udp_origin.server_address[1])
+            multi_owner_exit(run, tcp_origin.server_address[1], udp_origin.server_address[1])
+            stress_port = dual_port(pressure_origin.server_address[1], udp_origin.server_address[1])
+            quic_stress = quic_port(stress_port)
             stress = run / "pressure"
             stress.mkdir()
             for name in ("identity.p12", "public.pem"):
@@ -384,14 +583,14 @@ def main():
             blocked.mkdir()
             for name in ("identity.p12", "public.pem"):
                 shutil.copyfile(run / name, blocked / name)
-            quic_port = port(socket.SOCK_DGRAM)
-            with Link(quic_port) as link:
-                public = port(socket.SOCK_STREAM)
-                write_config(blocked, quic_port, public, public,
+            public = dual_port(tcp_origin.server_address[1], udp_origin.server_address[1])
+            relay_port = quic_port(public)
+            with Link(relay_port) as link:
+                write_config(blocked, relay_port, public, public,
                              tcp_origin.server_address[1], udp_origin.server_address[1])
                 client_cfg = blocked / "client.yml"
                 yaml = client_cfg.read_text(encoding="ascii")
-                yaml = yaml.replace(f"endpoint: {HOST}:{quic_port}", f"endpoint: {HOST}:{link.endpoint}")
+                yaml = yaml.replace(f"endpoint: {HOST}:{relay_port}", f"endpoint: {HOST}:{link.endpoint}")
                 yaml = yaml.replace("udpIdleMillis: 700", "udpIdleMillis: 5000")
                 client_cfg.write_text(yaml, encoding="ascii")
                 server_cfg = blocked / "server.yml"

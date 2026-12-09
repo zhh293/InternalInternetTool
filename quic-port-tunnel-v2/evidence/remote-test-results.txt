@@ -1,0 +1,76 @@
+Artifacts: /home/ubuntu/tunnel-profile/build/tmp/e2e-5u236dmq
+PASS wrong TLS public key and credentials leave the port closed
+PASS OS bind failure rolls back earlier TCP listener
+PASS forbidden port and missing DATAGRAM capability reject the entire batch
+PASS duplicate clientId preserves the owning session
+PASS TCP concurrent, unsolicited welcome, upload half-close and digest
+PASS UDP two visitors and same numeric port as TCP
+PASS empty UDP datagram
+PASS oversize accounting and fresh UDP association after expiry
+PASS server process loss, re-authentication and port rebind
+PASS concurrent plain HTTP visitors sharing the same published TCP port
+PASS client TCP pool full, configured local refusal and subsequent successful streams
+PASS four QUIC links share one TCP/UDP binding, 4 sessions served visitors
+PASS last link exit releases the shared binding and all sessions
+PASS server uses 2 QUIC EventLoops and serves TCP/UDP across them
+PASS remaining links serve TCP and UDP after the port-group creator exits
+PASS creator-exit cleanup leaves no binding or session
+PASS upload backpressure at both stages, reverse traffic, isolated flow and 41943040 byte digest
+PASS download backpressure at both stages, isolated flow and 41943040 byte digest
+PASS TCP reservations and active flows returned to zero
+PASS real QUIC packet blackhole (15 drops), native-full accounting and recovery
+PASS QUIC link interruption, heartbeat timeout and fresh session
+server=LISTENING listeners=1
+PASS native QUIC DATAGRAM capacity=32, full outcome, accepted ownership, recovery boundary
+Dec 09, 2026 3:43:53 PM io.netty.channel.DefaultChannelPipeline onUnhandledInboundException
+WARNING: An exceptionCaught() event was fired, and it reached at the tail of the pipeline. It usually means the last handler in the pipeline did not handle the exception.
+javax.net.ssl.SSLHandshakeException: error:10000133:SSL routines:OPENSSL_internal:NO_APPLICATION_PROTOCOL
+	at io.netty.handler.codec.quic.Quiche.convertToException(Quiche.java:936)
+	at io.netty.handler.codec.quic.Quiche.convertToException(Quiche.java:919)
+	at io.netty.handler.codec.quic.QuicheQuicChannel.connectionSendSimple(QuicheQuicChannel.java:1396)
+	at io.netty.handler.codec.quic.QuicheQuicChannel.connectionSend(QuicheQuicChannel.java:1470)
+	at io.netty.handler.codec.quic.QuicheQuicChannel.recvComplete(QuicheQuicChannel.java:1170)
+	at io.netty.handler.codec.quic.QuicheQuicCodec.channelReadComplete(QuicheQuicCodec.java:243)
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelReadComplete(AbstractChannelHandlerContext.java:385)
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelReadComplete(DefaultChannelPipeline.java:1434)
+	at io.netty.channel.DefaultChannelPipeline.fireChannelReadComplete(DefaultChannelPipeline.java:932)
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:104)
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448)
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388)
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596)
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysOptimized(NioIoHandler.java:571)
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:512)
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484)
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:225)
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:196)
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1204)
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74)
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30)
+	at java.base/java.lang.Thread.run(Thread.java:840)
+Caused by: io.netty.handler.codec.quic.QuicException: QuicTransportError{code=0, name='NO_ERROR'}: QUICHE_ERR_TLS_FAIL
+	at io.netty.handler.codec.quic.Quiche.convertToException(Quiche.java:933)
+	... 21 more
+
+PASS QUIC/TLS rejects mismatched ALPN
+server=LISTENING listeners=1
+client=office state=CONNECTING link=0
+client=office state=AUTHENTICATING link=0
+session=aa072dde-ee09-423d-98dc-7938b58a18fc state=AUTHENTICATED client=office thread=io.netty.channel.SingleThreadIoEventLoop@4973813a
+client=office state=REGISTERING session=aa072dde-ee09-423d-98dc-7938b58a18fc link=0
+session=aa072dde-ee09-423d-98dc-7938b58a18fc state=READY bindings=2
+session=aa072dde-ee09-423d-98dc-7938b58a18fc mapping=website protocol=tcp port=43525
+session=aa072dde-ee09-423d-98dc-7938b58a18fc mapping=dns protocol=udp port=43525
+client=office state=READY session=aa072dde-ee09-423d-98dc-7938b58a18fc link=0 thread=multiThreadIoEventLoopGroup-4-1
+client=office close=stopped session=aa072dde-ee09-423d-98dc-7938b58a18fc link=0
+session=aa072dde-ee09-423d-98dc-7938b58a18fc close=control_closed client=office
+client=office state=CONNECTING link=0
+client=office state=AUTHENTICATING link=0
+session=32eb2d8f-fe1e-4a20-8af2-bc6b4bf1ca9e state=AUTHENTICATED client=office thread=io.netty.channel.SingleThreadIoEventLoop@4973813a
+client=office state=REGISTERING session=32eb2d8f-fe1e-4a20-8af2-bc6b4bf1ca9e link=0
+session=32eb2d8f-fe1e-4a20-8af2-bc6b4bf1ca9e state=READY bindings=2
+session=32eb2d8f-fe1e-4a20-8af2-bc6b4bf1ca9e mapping=website protocol=tcp port=43525
+session=32eb2d8f-fe1e-4a20-8af2-bc6b4bf1ca9e mapping=dns protocol=udp port=43525
+client=office state=READY session=32eb2d8f-fe1e-4a20-8af2-bc6b4bf1ca9e link=0 thread=multiThreadIoEventLoopGroup-6-1
+client=office close=stopped session=32eb2d8f-fe1e-4a20-8af2-bc6b4bf1ca9e link=0
+session=32eb2d8f-fe1e-4a20-8af2-bc6b4bf1ca9e close=stopped client=office
+PASS graceful drain, port release, successor session ownership and cleanup

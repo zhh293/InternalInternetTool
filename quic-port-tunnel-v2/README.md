@@ -1,6 +1,6 @@
 # QUIC 端口隧道 v2（SDD 重构）
 
-按 [QUIC 端口隧道重构设计](../docs/QUIC端口隧道重构设计.md) 从零实现的 Java 11 + Netty 4.2 QUIC 端口映射系统。公网服务器与内网客户端之间只有一条 QUIC 连接；访客使用原始 TCP/UDP 协议访问公网端口。
+按 [QUIC 端口隧道重构设计](../docs/QUIC端口隧道重构设计.md) 从零实现的 Java 11 + Netty 4.2 QUIC 端口映射系统。公网服务器与内网客户端之间默认一条 QUIC 连接，可用 `server.connections` 配置多条；每条连接绑定独立 EventLoop 和 MuxPool，服务端按访客轮询选择会话。访客使用原始 TCP/UDP 协议访问公网端口。
 
 本目录是独立、可离线构建的 SDD 交付：先有需求、架构、线协议和任务规格，再有实现、测试和验收记录。
 
@@ -8,16 +8,16 @@
 
 ```text
 specs/
-  requirements.md      R01–R08 可验收需求
+  requirements.md      R01–R09 可验收需求
   architecture.md      包边界、对象职责、并发所有权
   wire.md              port-tunnel/1 固定头、消息、样例
-  tasks.md             T01–T08 实施与验收追踪
+  tasks.md             T01–T09 实施与验收追踪
 src/main/java/tunnel/quic/
   bootstrap/           Main、Settings、Runtime（EventLoop/业务池/时间轮）
   core/spi/            Invoker、Filter、FilterProvider
   protocol/            ControlMessage、Open、OpenResult、DatagramHeader、Codec
   transport/quic/      NettyClient、NettyServer、QuicChannelAdapter、Tls、DatagramSender
-  client/session/      ClientSession、DispatchHandler
+  client/session/      ClientPool、ClientSession、DispatchHandler
   client/mux/          MuxPool、Mux、TcpMux、UdpMux
   server/session/      ServerSession、SessionRegistry
   server/binding/      BindingRegistry、PortBinding
@@ -40,7 +40,7 @@ powershell -File scripts/test.ps1
 
 1. 依赖哈希校验；
 2. `tunnel.quic.UnitTest`（线协议夹具、拆帧/粘帧、非法帧、原始字节移交、DATAGRAM 头、SPI 顺序）；
-3. `scripts/e2e.py`（真实 QUIC 进程、TCP/UDP、注册回滚、重复登录、半关闭、40 MiB 双向背压、UDP 过载、断网重连）。
+3. `scripts/e2e.py`（真实 QUIC 进程、TCP/UDP、注册回滚、重复登录、半关闭、40 MiB 双向背压、UDP 过载、断网重连、4 连接共享端口组、创建者退出后剩余连接继续服务与端口释放）。
 
 单独运行：
 
@@ -77,6 +77,10 @@ clients:
     credentialFile: ./office.token
     protocols: [tcp, udp]
     ports: [18080, 1053]
+limits:
+  sessionsPerClient: 4   # 允许同一 clientId 的活动连接数，需与客户端 connections 对齐
+  ioThreads: 1           # >1 时用 SO_REUSEPORT 每 EventLoop 一个 UDP socket（Linux + JDK 17）
+  maxDatagram: 1350      # QUIC UDP 载荷上限；WAN 1350/1452，LAN/回环可 8192/16384
 ```
 
 客户端：
@@ -87,6 +91,7 @@ server:
   trustedPublicKeyFile: ./server-public.pem
   clientId: office
   credentialFile: ./office.token
+  connections: 4         # 默认 1；每条连接独立 EventLoop 和 MuxPool
 mappings:
   - id: website
     protocol: tcp
@@ -96,6 +101,9 @@ mappings:
     protocol: udp
     remotePort: 1053
     localAddress: 127.0.0.1:5353
+limits:
+  tcpChunk: 16384        # 读写批次基数，最大 64 KiB
+  maxDatagram: 1350      # 必须与服务端一致；大包需两端和路径 MTU 同时支持
 ```
 
 启动：
@@ -113,6 +121,7 @@ java -cp "lib/*;build/classes" tunnel.quic.bootstrap.Main client config/client.y
 - TCP 每个访客一条 QUIC 双向流；UDP 每个访客地址一条关联流，载荷走 DATAGRAM。
 - 应用层 UDP 重试队列为 0：预算不足或 native 队列满时丢弃并计数。
 - 每条流创建一个轻量 MUX，结束即释放；不实现 MUX 实例复用池。
+- 多连接模式每条连接独立拥塞窗口、流控窗口、TCP 预算和 TCP/UDP 配额；客户端总内存上界约为连接数乘以单连接预算。服务端 `ioThreads > 1` 时通过 `SO_REUSEPORT` 让每个 EventLoop 各有一个同端口 UDP socket，连接按内核分发；JDK 11 不支持该选项，需 Linux + JDK 17。远端 2 vCPU 回环调优后，QUIC 16 KiB `maxDatagram` + 2 连接 + 2 个服务端 EventLoop + 64 KiB `tcpChunk` 达到 628.2 Mbps / 1.608 核（390.7 Mbps/核），旧版 0.4.1 对照为 605.1 Mbps / 1.716 核（352.6 Mbps/核），基本持平并略优；同配置重复轮次约 540–628 Mbps，未调优的 1350 B 单连接为 256.4 Mbps / 1.451 核（176.7 Mbps/核）。主要收益来自减少逐包收发次数，逐包成本归因仍见验收 §4.8–§4.10；公网新旧对照因端口暴露限制未执行。
 - 不包含 HTTP Host/SNI 路由、动态映射刷新和管理界面。
 
 ## 验收

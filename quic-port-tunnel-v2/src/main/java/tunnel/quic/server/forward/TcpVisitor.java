@@ -27,16 +27,16 @@ public final class TcpVisitor implements ServerFlow {
     private final PortBinding binding;
     private final Channel visitor;
     private final Settings.Limits limits;
-    private QuicStreamChannel stream;
-    private long streamId = -1;
-    private boolean ready;
-    private boolean closed;
-    private Timeout openTimer;
-    private Timeout finTimer;
+    private volatile QuicStreamChannel stream;
+    private volatile long streamId = -1;
+    private volatile boolean ready;
+    private volatile boolean closed;
+    private volatile Timeout openTimer;
+    private volatile Timeout finTimer;
     private Codec.Decoder decoder;
     private ChannelHandler handshake;
-    private Leg upload;
-    private Leg download;
+    private volatile Leg upload;
+    private volatile Leg download;
 
     public TcpVisitor(ServerSession session, PortBinding binding, Channel visitor) {
         this.session = session;
@@ -45,7 +45,7 @@ public final class TcpVisitor implements ServerFlow {
         this.limits = session.limits();
     }
 
-    public void start() {
+    public synchronized void start() {
         if (!binding.published() || session.closed() || session.draining()) {
             visitor.close();
             return;
@@ -80,7 +80,7 @@ public final class TcpVisitor implements ServerFlow {
                 });
     }
 
-    private void accept() {
+    private synchronized void accept() {
         if (closed) return;
         session.runtime().cancel(openTimer);
         openTimer = null;
@@ -167,14 +167,18 @@ public final class TcpVisitor implements ServerFlow {
         }
 
         void readNext() {
+            if (!source.eventLoop().inEventLoop()) {
+                source.eventLoop().execute(this::readNext);
+                return;
+            }
             if (!started || closed || inputFin || reading) return;
             if (!destination.isActive()) {
                 finish("destination_closed", true);
                 return;
             }
-            int chunk = limits.tcpChunk;
-            boolean writable = pending < 4 * chunk && destination.isWritable();
-            boolean reservedBatch = writable && session.reserveTcp(direction, chunk);
+            int batch = 4 * limits.tcpChunk;
+            boolean writable = pending < batch && destination.isWritable();
+            boolean reservedBatch = writable && session.reserveTcp(direction, batch);
             if (writable && !reservedBatch) session.waitForTcp(wake);
             else session.cancelTcpWait(wake);
             if (!reservedBatch) {
@@ -186,7 +190,7 @@ public final class TcpVisitor implements ServerFlow {
                 return;
             }
             clearPause();
-            reserved = chunk;
+            reserved = batch;
             reading = true;
             source.read();
         }
@@ -204,7 +208,7 @@ public final class TcpVisitor implements ServerFlow {
                 return;
             }
             pending += size;
-            destination.writeAndFlush(bytes.retain()).addListener(done -> {
+            destination.write(bytes.retain()).addListener(done -> {
                 pending -= size;
                 session.releaseTcp(direction, size);
                 if (!done.isSuccess()) {
@@ -218,6 +222,7 @@ public final class TcpVisitor implements ServerFlow {
 
         @Override
         public void channelReadComplete(ChannelHandlerContext context) {
+            destination.flush();
             returnUnused();
             readNext();
         }
@@ -303,7 +308,7 @@ public final class TcpVisitor implements ServerFlow {
     }
 
     @Override
-    public void finish(String reason, boolean reset) {
+    public synchronized void finish(String reason, boolean reset) {
         if (closed) return;
         closed = true;
         session.runtime().cancel(openTimer);

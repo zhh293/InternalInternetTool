@@ -14,6 +14,8 @@ import io.netty.channel.socket.DatagramPacket;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
 import tunnel.quic.bootstrap.Runtime;
 import tunnel.quic.bootstrap.Settings;
+import tunnel.quic.core.Metrics;
+import tunnel.quic.protocol.ErrorCode;
 import tunnel.quic.protocol.MappingSpec;
 import tunnel.quic.server.forward.TcpVisitor;
 import tunnel.quic.server.forward.UdpAssociation;
@@ -23,13 +25,18 @@ import tunnel.quic.transport.quic.UdpSocket;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
-/** 一个已授权端口的监听器和访客路由。published 之前不向转发层暴露。R03 */
+/**
+ * 一个已授权端口的唯一监听器，以及共享它的成员会话集合。published 之前不向
+ * 转发层暴露；访客按轮询选择成员会话，由该会话建流。R03/R09
+ */
 public final class PortBinding {
     private final BindingRegistry registry;
     private final ServerSession owner;
@@ -37,12 +44,17 @@ public final class PortBinding {
     private final InetAddress address;
     private final Runtime runtime;
     private final Settings.Limits limits;
+    private final Metrics metrics;
     private final String key;
-    private final Set<TcpVisitor> visitors = new HashSet<>();
-    private final Map<InetSocketAddress, UdpAssociation> udpVisitors = new HashMap<>();
-    private Channel listener;
-    private boolean published;
-    private boolean closing;
+    private final String clientId;
+    private final CopyOnWriteArrayList<ServerSession> members = new CopyOnWriteArrayList<>();
+    private final AtomicInteger cursor = new AtomicInteger();
+    private final CompletableFuture<Void> ready = new CompletableFuture<>();
+    private final Set<TcpVisitor> visitors = ConcurrentHashMap.newKeySet();
+    private final Map<InetSocketAddress, UdpAssociation> udpVisitors = new ConcurrentHashMap<>();
+    private volatile Channel listener;
+    private volatile boolean published;
+    private volatile boolean closing;
 
     PortBinding(BindingRegistry registry, ServerSession owner, MappingSpec spec,
                 InetAddress address, Runtime runtime, Settings.Limits limits) {
@@ -52,7 +64,9 @@ public final class PortBinding {
         this.address = address;
         this.runtime = runtime;
         this.limits = limits;
+        this.metrics = runtime.metrics;
         this.key = spec.protocol + ":" + spec.remotePort;
+        this.clientId = owner.clientId();
     }
 
     public String key() {
@@ -67,6 +81,10 @@ public final class PortBinding {
         return owner;
     }
 
+    public String clientId() {
+        return clientId;
+    }
+
     public boolean published() {
         return published;
     }
@@ -77,6 +95,32 @@ public final class PortBinding {
 
     public Channel listener() {
         return listener;
+    }
+
+    /** 发布（或发布失败）后完成，供同 clientId 的其他连接等待注册结果。R09 */
+    public CompletableFuture<Void> ready() {
+        return ready;
+    }
+
+    public void join(ServerSession session) {
+        members.addIfAbsent(session);
+    }
+
+    public boolean hasMember(ServerSession session) {
+        return members.contains(session);
+    }
+
+    /** 轮询选择一个未关闭、未排空且仍有对应协议名额的成员。R09 */
+    public ServerSession select(boolean udp) {
+        ServerSession[] snapshot = members.toArray(new ServerSession[0]);
+        int size = snapshot.length;
+        if (size == 0) return null;
+        int start = Math.floorMod(cursor.getAndIncrement(), size);
+        for (int i = 0; i < size; i++) {
+            ServerSession candidate = snapshot[(start + i) % size];
+            if (candidate.usable(udp)) return candidate;
+        }
+        return null;
     }
 
     public ChannelFuture listen() {
@@ -90,13 +134,18 @@ public final class PortBinding {
                     .handler(new SimpleChannelInboundHandler<DatagramPacket>() {
                         @Override
                         protected void channelRead0(ChannelHandlerContext context, DatagramPacket packet) {
-                            if (!published || owner.closed() || owner.draining()) return;
+                            if (!published || closing) return;
                             InetSocketAddress sender = packet.sender();
                             UdpAssociation existing = udpVisitors.get(sender);
                             if (existing != null) {
                                 existing.offer(packet.content().retain());
                             } else {
-                                UdpAssociation association = new UdpAssociation(owner, PortBinding.this, sender);
+                                ServerSession session = select(true);
+                                if (session == null) {
+                                    metrics.count("udp.drop.capacity");
+                                    return;
+                                }
+                                UdpAssociation association = new UdpAssociation(session, PortBinding.this, sender);
                                 udpVisitors.put(sender, association);
                                 association.start(packet.content().retain());
                             }
@@ -116,18 +165,19 @@ public final class PortBinding {
                     .childOption(ChannelOption.SO_RCVBUF, 4 * chunk)
                     .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, QuicChannelAdapter.waterMark(chunk))
                     .childOption(ChannelOption.RCVBUF_ALLOCATOR,
-                            new FixedRecvByteBufAllocator(chunk).maxMessagesPerRead(1))
+                            new FixedRecvByteBufAllocator(chunk).maxMessagesPerRead(4))
                     .childHandler(new ChannelInitializer<Channel>() {
                         @Override
                         protected void initChannel(Channel channel) {
                             channel.pipeline().addLast(new ChannelInboundHandlerAdapter() {
                                 @Override
                                 public void channelActive(ChannelHandlerContext context) {
-                                    if (!published || owner.closed() || owner.draining()) {
+                                    ServerSession session = published ? select(false) : null;
+                                    if (session == null) {
                                         channel.close();
                                         return;
                                     }
-                                    TcpVisitor visitor = new TcpVisitor(owner, PortBinding.this, channel);
+                                    TcpVisitor visitor = new TcpVisitor(session, PortBinding.this, channel);
                                     visitors.add(visitor);
                                     visitor.start();
                                     context.fireChannelActive();
@@ -142,19 +192,28 @@ public final class PortBinding {
     }
 
     public void publish() {
-        if (closing) return;
+        if (closing || published) return;
         published = true;
-        owner.metrics().add("bindings", 1);
+        metrics.add("bindings", 1);
         listener.config().setAutoRead(true);
+        ready.complete(null);
+    }
+
+    /** 从成员集合移出一个会话；最后一名成员离开才关闭监听器并释放端口。R09 */
+    public void leave(ServerSession session, boolean drain) {
+        members.remove(session);
+        if (members.isEmpty()) close(drain);
     }
 
     public void close(boolean drain) {
         if (closing) return;
         closing = true;
+        members.clear();
         if (published) {
             published = false;
-            owner.metrics().add("bindings", -1);
+            metrics.add("bindings", -1);
         }
+        ready.completeExceptionally(new BindingRegistry.Failure(ErrorCode.BAD_STATE, spec.id));
         if (listener == null) {
             registry.release(this);
         } else {
@@ -178,9 +237,5 @@ public final class PortBinding {
 
     public void remove(UdpAssociation association) {
         udpVisitors.remove(association.visitor(), association);
-    }
-
-    public UdpAssociation udp(InetSocketAddress visitor) {
-        return udpVisitors.get(visitor);
     }
 }

@@ -14,7 +14,8 @@ import threading
 import time
 
 from process_memory import memory
-from e2e import ENV, HOST, JAVA, ROOT, TMP, await_log, port, process, read_size, setup_identity, write_config
+from e2e import (ENV, HOST, JAVA, ROOT, TMP, await_log, dual_port, port, process, quic_port, read_size,
+                 setup_identity, write_config)
 
 BASELINE = ROOT / "build" / "baseline" / "legacy-tunnel-0.4.1.jar"
 BASELINE_SHA256 = "eaada269aeeccad1edd48b25293a2c53d49eadcb905ef2d42a84da944cb71a8a"
@@ -34,6 +35,11 @@ class Echo(socketserver.BaseRequestHandler):
             self.request.recv(1)
         except (TimeoutError, ConnectionError):
             pass
+
+
+class EchoServer(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    request_queue_size = 128
 
 
 def ready_by_echo(remote, deadline=15):
@@ -66,6 +72,31 @@ def sample(remote, payload):
 def percentile(samples, rank):
     from math import ceil
     return sorted(samples)[max(0, ceil(rank * len(samples)) - 1)]
+
+
+def aggregate(runs, concurrency, payload, requests):
+    samples = [sample for run in runs for sample in run["samples_ms"]]
+    successes = sum(run["successes"] for run in runs)
+    wall = sum(run["wall_seconds"] for run in runs)
+    memory_keys = ("server_memory", "client_memory")
+    memory = {}
+    for key in memory_keys:
+        memory[key] = max((run[key] for run in runs), key=lambda item: item["peak_rss_bytes"])
+    return {
+        "concurrency": concurrency, "requests": requests * len(runs), "repeats": len(runs),
+        "successes": successes,
+        "errors": [error for run in runs for error in run["errors"]],
+        "warmup_errors": [error for run in runs for error in run["warmup_errors"]],
+        "payload_bytes_per_direction": len(payload),
+        "wall_seconds": wall,
+        "bidirectional_megabit_s": 2 * successes * len(payload) * 8 / wall / 1e6 if wall else 0,
+        "mean_ms": sum(samples) / len(samples) if samples else None,
+        "p95_ms": percentile(samples, .95) if samples else None,
+        "p99_ms": percentile(samples, .99) if samples else None,
+        "samples_ms": samples,
+        "runs": runs,
+        "server_memory": memory["server_memory"], "client_memory": memory["client_memory"],
+    }
 
 
 def measure(remote, pids, concurrency, payload, requests):
@@ -148,10 +179,15 @@ def main():
     parser.add_argument("--requests", type=int, default=100)
     parser.add_argument("--payload-kib", type=int, default=128)
     parser.add_argument("--concurrency", type=int, nargs="+", default=[1, 4, 16])
+    parser.add_argument("--connections", type=int, nargs="+", default=[1, 4])
+    parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--skip-legacy", action="store_true")
     args = parser.parse_args()
-    if args.requests <= 0 or args.payload_kib <= 0 or min(args.concurrency) <= 0:
-        parser.error("requests, payload and concurrency must be positive")
-    if hashlib.sha256(BASELINE.read_bytes()).hexdigest() != BASELINE_SHA256:
+    if args.requests <= 0 or args.payload_kib <= 0 or min(args.concurrency) <= 0 or args.repeats <= 0:
+        parser.error("requests, payload, concurrency and repeats must be positive")
+    if min(args.connections) <= 0 or max(args.connections) > 32:
+        parser.error("connections must be within 1..32")
+    if not args.skip_legacy and hashlib.sha256(BASELINE.read_bytes()).hexdigest() != BASELINE_SHA256:
         raise ValueError("Incorrect legacy baseline jar")
 
     run = Path(tempfile.mkdtemp(prefix="bench-", dir=TMP))
@@ -159,20 +195,23 @@ def main():
     setup_identity(run)
     payload = (bytes(range(256)) * 4) * args.payload_kib
     report = {"legacy_sha256": BASELINE_SHA256, "host": platform.platform(),
+              "logical_cpus": os.cpu_count(),
               "paths": "same host loopback, no injected delay or loss",
               "scenario": "plain TCP length-prefixed echo, new visitor connection per request",
               "latency": "payload round trip excluding visitor TCP connect",
               "memory": "per-process peak RSS since JVM start, plus current RSS",
+              "connections": args.connections,
               "payload_sha256": hashlib.sha256(payload).hexdigest(), "results": {}}
-    with socketserver.ThreadingTCPServer((HOST, 0), Echo) as origin:
-        origin.daemon_threads = True
+    variants = [] if args.skip_legacy else ["legacy"]
+    variants += [f"quic-{count}" for count in args.connections]
+    with EchoServer((HOST, 0), Echo) as origin:
         runner = threading.Thread(target=origin.serve_forever, daemon=True)
         runner.start()
         try:
-            for name in ("legacy", "quic"):
-                remote = port(socket.SOCK_STREAM)
+            for name in variants:
                 origin_port = origin.server_address[1]
-                write_config(run, port(socket.SOCK_DGRAM), remote, remote, origin_port, port(socket.SOCK_DGRAM))
+                remote = dual_port(origin_port)
+                write_config(run, quic_port(remote), remote, remote, origin_port, port(socket.SOCK_DGRAM))
                 if name == "legacy":
                     legacy_config(run, remote, origin_port)
                     server_cm = legacy_process(run, "server")
@@ -180,22 +219,36 @@ def main():
                     server_log = run / "legacy-server.log"
                     server_ready = "Server ready:"
                 else:
+                    count = int(name.rsplit("-", 1)[1])
                     config = run / "client.yml"
                     yaml = config.read_text(encoding="ascii")
                     start, end = yaml.index("  - id: dns"), yaml.index("limits:")
-                    config.write_text(yaml[:start] + yaml[end:], encoding="ascii")
-                    server_log = run / "quic-server.log"
-                    server_cm = process("server", run / "server.yml", server_log, benchmark=True)
-                    client_cm = process("client", config, run / "quic-client.log", benchmark=True)
+                    yaml = yaml[:start] + yaml[end:]
+                    if count > 1:
+                        yaml = yaml.replace("  clientId: office", f"  clientId: office\n  connections: {count}")
+                    config.write_text(yaml, encoding="ascii")
+                    server_cfg = run / "server.yml"
+                    yaml = server_cfg.read_text(encoding="ascii")
+                    if count > 1:
+                        yaml = yaml.replace("limits:\n", f"limits:\n  sessionsPerClient: {count}\n", 1)
+                    server_cfg.write_text(yaml, encoding="ascii")
+                    server_log = run / f"{name}-server.log"
+                    server_cm = process("server", server_cfg, server_log, benchmark=True)
+                    client_cm = process("client", config, run / f"{name}-client.log", benchmark=True)
                     server_ready = "server=LISTENING"
                 with server_cm as server:
                     await_log(server_log, server_ready)
                     with client_cm as client:
+                        if name != "legacy":
+                            count = int(name.rsplit("-", 1)[1])
+                            await_log(run / f"{name}-client.log", "client=office state=READY session=", count=count)
                         ready_by_echo(remote)
                         pids = (server.pid, client.pid)
                         report["results"][name] = []
                         for concurrency in args.concurrency:
-                            result = measure(remote, pids, concurrency, payload, args.requests)
+                            runs = [measure(remote, pids, concurrency, payload, args.requests)
+                                    for _ in range(args.repeats)]
+                            result = aggregate(runs, concurrency, payload, args.requests)
                             report["results"][name].append(result)
                             print(name, concurrency, "Mbps", round(result["bidirectional_megabit_s"], 2),
                                   "p95 ms", result["p95_ms"], "errors", len(result["errors"]), flush=True)

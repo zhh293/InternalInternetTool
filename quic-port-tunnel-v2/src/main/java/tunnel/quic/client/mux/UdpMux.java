@@ -37,7 +37,7 @@ public final class UdpMux extends Mux {
         try {
             session.runtime().submit(() -> {
                 Bootstrap bootstrap = new Bootstrap()
-                        .group(session.runtime().group)
+                        .group(session.loop())
                         .channelFactory(UdpSocket::open)
                         .option(ChannelOption.AUTO_READ, false)
                         .handler(new SimpleChannelInboundHandler<DatagramPacket>() {
@@ -58,7 +58,7 @@ public final class UdpMux extends Mux {
                                 session.metrics().count("udp.socket_error");
                             }
                         });
-                session.runtime().execute(() -> bind(bootstrap));
+                session.execute(() -> bind(bootstrap));
             });
         } catch (RejectedExecutionException error) {
             reject(ErrorCode.CAPACITY);
@@ -179,7 +179,7 @@ public final class UdpMux extends Mux {
 
     private void expireLater(long delay) {
         if (closed) return;
-        idleTimer = session.runtime().after(delay, () -> {
+        idleTimer = session.after(delay, () -> {
             if (closed) return;
             long idle = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - activity);
             if (idle >= session.limits().udpIdleMillis) finish("udp_idle", false);

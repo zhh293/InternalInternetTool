@@ -11,7 +11,6 @@ import tunnel.quic.bootstrap.Settings;
 
 /** QUIC 连接/子流的统一参数与半关闭适配。R04/R05 */
 public final class QuicChannelAdapter {
-    public static final int MAX_DATAGRAM = 1350;
     public static final int STREAM_WINDOW = 128 * 1024;
     public static final int CONNECTION_WINDOW = 4 * 1024 * 1024;
 
@@ -34,8 +33,8 @@ public final class QuicChannelAdapter {
                 .initialMaxStreamDataBidirectionalRemote(STREAM_WINDOW)
                 .initialMaxStreamsBidirectional(1L + limits.tcp + limits.udp)
                 .initialMaxStreamsUnidirectional(0)
-                .maxRecvUdpPayloadSize(MAX_DATAGRAM)
-                .maxSendUdpPayloadSize(MAX_DATAGRAM);
+                .maxRecvUdpPayloadSize(limits.maxDatagram)
+                .maxSendUdpPayloadSize(limits.maxDatagram);
         if (limits.datagram) builder.datagram(limits.datagramQueue, limits.datagramQueue);
         return builder;
     }
@@ -46,7 +45,7 @@ public final class QuicChannelAdapter {
                 .setReadFrames(false)
                 .setAllowHalfClosure(true)
                 .setWriteBufferWaterMark(waterMark(chunk))
-                .setRecvByteBufAllocator(new FixedRecvByteBufAllocator(chunk).maxMessagesPerRead(1))
+                .setRecvByteBufAllocator(new FixedRecvByteBufAllocator(chunk).maxMessagesPerRead(4))
                 .setAutoRead(autoRead);
     }
 

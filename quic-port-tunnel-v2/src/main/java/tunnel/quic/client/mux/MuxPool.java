@@ -142,7 +142,7 @@ public final class MuxPool {
         metrics.add("tcp.bytes." + direction, -bytes);
         if (bytes == 0 || tcpWaiters.isEmpty() || wakeScheduled || closed) return;
         wakeScheduled = true;
-        session.runtime().execute(() -> {
+        session.execute(() -> {
             wakeScheduled = false;
             List<Runnable> waiting = List.copyOf(tcpWaiters);
             tcpWaiters.clear();

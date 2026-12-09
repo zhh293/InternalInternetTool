@@ -40,7 +40,7 @@ public final class TcpMux extends Mux {
             session.runtime().submit(() -> {
                 int chunk = session.limits().tcpChunk;
                 Bootstrap bootstrap = new Bootstrap()
-                        .group(session.runtime().group)
+                        .group(session.loop())
                         .channel(NioSocketChannel.class)
                         .option(ChannelOption.AUTO_READ, false)
                         .option(ChannelOption.ALLOW_HALF_CLOSURE, true)
@@ -52,7 +52,7 @@ public final class TcpMux extends Mux {
                         .option(ChannelOption.RCVBUF_ALLOCATOR,
                                 new FixedRecvByteBufAllocator(chunk).maxMessagesPerRead(1))
                         .handler(new ChannelInboundHandlerAdapter());
-                session.runtime().execute(() -> connect(bootstrap));
+                session.execute(() -> connect(bootstrap));
             });
         } catch (RejectedExecutionException error) {
             reject(ErrorCode.CAPACITY);
@@ -123,14 +123,18 @@ public final class TcpMux extends Mux {
         }
 
         void readNext() {
+            if (!source.eventLoop().inEventLoop()) {
+                source.eventLoop().execute(this::readNext);
+                return;
+            }
             if (!started || closed || inputFin || reading) return;
             if (!destination.isActive()) {
                 finish("destination_closed", true);
                 return;
             }
-            int chunk = session.limits().tcpChunk;
-            boolean writable = pending < 4 * chunk && destination.isWritable();
-            boolean reservedBatch = writable && pool.reserveTcp(direction, chunk);
+            int batch = 4 * session.limits().tcpChunk;
+            boolean writable = pending < batch && destination.isWritable();
+            boolean reservedBatch = writable && pool.reserveTcp(direction, batch);
             if (writable && !reservedBatch) pool.waitForTcp(wake);
             else pool.cancelTcpWait(wake);
             if (!reservedBatch) {
@@ -142,7 +146,7 @@ public final class TcpMux extends Mux {
                 return;
             }
             clearPause();
-            reserved = chunk;
+            reserved = batch;
             reading = true;
             source.read();
         }
@@ -161,7 +165,7 @@ public final class TcpMux extends Mux {
                 return;
             }
             pending += size;
-            destination.writeAndFlush(bytes.retain()).addListener(done -> {
+            destination.write(bytes.retain()).addListener(done -> {
                 pending -= size;
                 pool.releaseTcp(direction, size);
                 if (!done.isSuccess()) {
@@ -175,6 +179,7 @@ public final class TcpMux extends Mux {
 
         @Override
         public void channelReadComplete(ChannelHandlerContext context) {
+            destination.flush();
             returnUnused();
             readNext();
         }

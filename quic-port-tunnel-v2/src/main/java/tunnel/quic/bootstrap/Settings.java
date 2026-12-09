@@ -32,6 +32,8 @@ public final class Settings {
         public final int udp;
         public final int opening;
         public final int maxClients;
+        public final int sessionsPerClient;
+        public final int ioThreads;
         public final int loginMillis;
         public final int openMillis;
         public final int heartbeatMillis;
@@ -40,6 +42,7 @@ public final class Settings {
         public final int drainMillis;
         public final int tcpBudget;
         public final int tcpChunk;
+        public final int maxDatagram;
         public final int udpAssociationPackets;
         public final int udpAssociationBytes;
         public final int udpSessionPackets;
@@ -55,6 +58,8 @@ public final class Settings {
             udp = integer(cfg, "udp", 64, 1, 512);
             opening = integer(cfg, "opening", 32, 1, 1024);
             maxClients = integer(cfg, "maxClients", 32, 1, 256);
+            sessionsPerClient = integer(cfg, "sessionsPerClient", 1, 1, 64);
+            ioThreads = integer(cfg, "ioThreads", 0, 0, 64);
             loginMillis = integer(cfg, "loginMillis", 5000, 100, 60000);
             openMillis = integer(cfg, "openMillis", 5000, 100, 60000);
             heartbeatMillis = integer(cfg, "heartbeatMillis", 2000, 100, 60000);
@@ -63,6 +68,7 @@ public final class Settings {
             drainMillis = integer(cfg, "drainMillis", 5000, 100, 60000);
             tcpBudget = integer(cfg, "tcpBudget", 16 * 1024 * 1024, 64 * 1024, 1024 * 1024 * 1024);
             tcpChunk = integer(cfg, "tcpChunk", 16 * 1024, 1024, 64 * 1024);
+            maxDatagram = integer(cfg, "maxDatagram", 1350, 1200, 65527);
             udpAssociationPackets = integer(cfg, "udpAssociationPackets", 8, 1, 1024);
             udpAssociationBytes = integer(cfg, "udpAssociationBytes", 8 * 1360, 1350, 8 * 1024 * 1024);
             udpSessionPackets = integer(cfg, "udpSessionPackets", 128, 1, 65536);
@@ -112,6 +118,7 @@ public final class Settings {
         public final Path publicKey;
         public final String id;
         public final String credential;
+        public final int connections;
         public final Map<String, Mapping> mappings;
         public final Limits limits;
 
@@ -123,6 +130,7 @@ public final class Settings {
             publicKey = path(file, server, "trustedPublicKeyFile");
             id = string(server, "clientId");
             if (!MappingSpec.validIdentifier(id)) throw new IllegalArgumentException("invalid clientId");
+            connections = integer(server, "connections", 1, 1, 32);
             credential = credential(path(file, server, "credentialFile"));
             Map<String, Mapping> index = new LinkedHashMap<>();
             for (Object value : list(root, "mappings")) {
@@ -135,6 +143,11 @@ public final class Settings {
             }
             if (index.isEmpty() || index.size() > limits.mappings) throw new IllegalArgumentException("mapping count");
             mappings = Collections.unmodifiableMap(index);
+        }
+
+        /** 默认每条连接一个 EventLoop；显式 ioThreads 优先。R09 */
+        public int ioThreads() {
+            return limits.ioThreads > 0 ? limits.ioThreads : connections;
         }
     }
 
@@ -193,6 +206,11 @@ public final class Settings {
                 index.put(entry.getKey(), new Permission(file, section(entry.getValue())));
             }
             permissions = Map.copyOf(index);
+        }
+
+        /** 服务端 QUIC 监听器数量；每个监听器独立 UDP socket/EventLoop，用 SO_REUSEPORT 共享端口。R09 */
+        public int ioThreads() {
+            return Math.max(1, limits.ioThreads);
         }
     }
 

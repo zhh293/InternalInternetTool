@@ -5,6 +5,7 @@ import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelInitializer;
+import io.netty.channel.EventLoop;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.handler.codec.quic.QuicChannel;
 import io.netty.handler.codec.quic.QuicConnectionPathStats;
@@ -53,6 +54,8 @@ public final class ClientSession {
 
     private final Settings.Client config;
     private final Runtime runtime;
+    private final EventLoop loop;
+    private final int link;
     private final Metrics metrics;
     private final NettyClient netty;
     private final Invoker invoker;
@@ -85,8 +88,15 @@ public final class ClientSession {
     private CompletableFuture<Void> stopFuture;
 
     public ClientSession(Settings.Client config, Runtime runtime) throws Exception {
+        this(config, runtime, runtime.loop, 0);
+    }
+
+    /** 一条连接绑定一个 EventLoop；连接内状态只在该线程修改。R09 */
+    public ClientSession(Settings.Client config, Runtime runtime, EventLoop loop, int link) throws Exception {
         this.config = config;
         this.runtime = runtime;
+        this.loop = loop;
+        this.link = link;
         this.metrics = runtime.metrics;
         QuicSslContext tls = Tls.client(config.publicKey);
         this.netty = new NettyClient(runtime, tls, config.limits);
@@ -94,7 +104,7 @@ public final class ClientSession {
     }
 
     public CompletionStage<Void> start() {
-        runtime.execute(this::attempt);
+        loop.execute(this::attempt);
         return readyFirst;
     }
 
@@ -104,21 +114,21 @@ public final class ClientSession {
         retry = null;
         handshakeFailure = null;
         transition(State.CONNECTING);
-        deadline = runtime.after(config.limits.loginMillis, () -> closeGeneration(gen, "connect_timeout"));
+        deadline = runtime.after(loop, config.limits.loginMillis, () -> closeGeneration(gen, "connect_timeout"));
         try {
             runtime.submit(() -> invoker.invoke(
                     new Invoker.Context(Invoker.Operation.CONNECT, config.endpoint.toString(), config.id, null),
                     () -> connectTerminal(gen)
-            ).whenComplete((quic, error) -> runtime.execute(() -> connected(gen, quic, error))));
+            ).whenComplete((quic, error) -> loop.execute(() -> connected(gen, quic, error))));
         } catch (RejectedExecutionException error) {
-            runtime.execute(() -> closeGeneration(gen, "connect_rejected"));
+            loop.execute(() -> closeGeneration(gen, "connect_rejected"));
         }
     }
 
     private CompletionStage<QuicChannel> connectTerminal(long gen) {
         if (!isCurrent(gen)) return CompletableFuture.failedFuture(new IllegalStateException("expired attempt"));
         if (socket != null) return connectQuic(gen);
-        ChannelFuture bind = netty.socket();
+        ChannelFuture bind = netty.socket(loop);
         return NettyFutures.complete(bind, bind::channel).thenCompose(channel -> {
             if (!isCurrent(gen) || stopping) {
                 channel.close();
@@ -189,7 +199,7 @@ public final class ClientSession {
                         + " lost=" + stats.lost() + " retrans=" + stats.retrans()
                         + " pmtu=" + stats.pmtu());
             }
-            if (connection != null) runtime.after(interval, this::pathStats);
+            if (connection != null) runtime.after(loop, interval, this::pathStats);
         });
     }
 
@@ -226,8 +236,9 @@ public final class ClientSession {
     private void onControl(long gen, ControlMessage message) {
         if (message.type == ControlMessage.Type.ERROR) {
             ErrorCode code = message.error;
-            if (code == ErrorCode.SESSION_BUSY) closeGeneration(gen, code.name());
-            else permanent(gen, code.name());
+            String reason = code.name() + (message.mappingId == null ? "" : ":" + message.mappingId);
+            if (code == ErrorCode.SESSION_BUSY) closeGeneration(gen, reason);
+            else permanent(gen, reason);
             return;
         }
         if (state == State.AUTHENTICATING && message.type == ControlMessage.Type.LOGIN_OK) {
@@ -247,7 +258,8 @@ public final class ClientSession {
             deadline = null;
             state = State.READY;
             attempts = 0;
-            System.out.println("client=" + config.id + " state=READY session=" + sessionId);
+            System.out.println("client=" + config.id + " state=READY session=" + sessionId + " link=" + link
+                    + " thread=" + Thread.currentThread().getName());
             readyFirst.complete(null);
             return;
         }
@@ -270,7 +282,7 @@ public final class ClientSession {
                         return NettyFutures.complete(Codec.send(control, request), () -> null);
                     }
             ).whenComplete((ignored, error) -> {
-                if (error != null) runtime.execute(() -> closeGeneration(gen, "register_write"));
+                if (error != null) loop.execute(() -> closeGeneration(gen, "register_write"));
             }));
         } catch (RejectedExecutionException error) {
             closeGeneration(gen, "register_rejected");
@@ -278,7 +290,7 @@ public final class ClientSession {
     }
 
     private void scheduleHeartbeat(long gen) {
-        heartbeat = runtime.after(config.limits.heartbeatMillis, () -> {
+        heartbeat = runtime.after(loop, config.limits.heartbeatMillis, () -> {
             if (!isCurrent(gen) || state == State.STOPPED || state == State.BACKOFF || state == State.FAILED) return;
             long idle = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastActivity);
             if (idle >= config.limits.deadMillis) {
@@ -321,7 +333,7 @@ public final class ClientSession {
         State previous = state;
         state = stopping ? State.STOPPED : (failed ? State.FAILED : State.DISCONNECTED);
         System.out.println("client=" + config.id + " close=" + reason
-                + (sessionId == null ? "" : " session=" + sessionId));
+                + (sessionId == null ? "" : " session=" + sessionId) + " link=" + link);
         runtime.cancel(deadline);
         runtime.cancel(heartbeat);
         runtime.cancel(drainDeadline);
@@ -353,9 +365,9 @@ public final class ClientSession {
         long maximum = Math.min(5000, 200L << Math.min(attempts++, 5));
         long wait = ThreadLocalRandom.current().nextLong(maximum / 2, maximum + 1);
         state = State.BACKOFF;
-        System.out.println("client=" + config.id + " state=BACKOFF");
+        System.out.println("client=" + config.id + " state=BACKOFF link=" + link);
         metrics.count("reconnect");
-        retry = runtime.after(wait, () -> {
+        retry = runtime.after(loop, wait, () -> {
             retry = null;
             attempt();
         });
@@ -363,7 +375,7 @@ public final class ClientSession {
 
     public CompletionStage<Void> stop() {
         CompletableFuture<Void> result = new CompletableFuture<>();
-        runtime.execute(() -> {
+        loop.execute(() -> {
             stopping = true;
             draining = true;
             runtime.cancel(retry);
@@ -379,7 +391,7 @@ public final class ClientSession {
                 closeGeneration(generation, "stopped");
                 result.complete(null);
             } else {
-                drainDeadline = runtime.after(config.limits.drainMillis,
+                drainDeadline = runtime.after(loop, config.limits.drainMillis,
                         () -> closeGeneration(generation, "drain_timeout"));
             }
         });
@@ -388,7 +400,7 @@ public final class ClientSession {
 
     public void muxesDrained() {
         if (closing || !draining || muxPool == null) return;
-        runtime.execute(() -> {
+        loop.execute(() -> {
             if (draining && muxPool != null && muxPool.activeTcp() == 0) {
                 closeGeneration(generation, "stopped");
             }
@@ -397,7 +409,7 @@ public final class ClientSession {
 
     public CompletableFuture<String> snapshotMetrics() {
         CompletableFuture<String> snapshot = new CompletableFuture<>();
-        runtime.execute(() -> snapshot.complete("state=" + state + " " + metrics.snapshot()));
+        loop.execute(() -> snapshot.complete("state=" + state + " link=" + link + " " + metrics.snapshot()));
         return snapshot;
     }
 
@@ -407,6 +419,28 @@ public final class ClientSession {
 
     public Runtime runtime() {
         return runtime;
+    }
+
+    /** 本连接固定的事件循环。R09 */
+    public EventLoop loop() {
+        return loop;
+    }
+
+    public int link() {
+        return link;
+    }
+
+    public State state() {
+        return state;
+    }
+
+    /** 把任务投递回本连接 EventLoop；连接内状态只在这里修改。R09 */
+    public void execute(Runnable task) {
+        loop.execute(task);
+    }
+
+    public Timeout after(long millis, Runnable callback) {
+        return runtime.after(loop, millis, callback);
     }
 
     public Settings.Limits limits() {
@@ -448,7 +482,7 @@ public final class ClientSession {
     private void transition(State next) {
         state = next;
         System.out.println("client=" + config.id + " state=" + next
-                + (sessionId == null ? "" : " session=" + sessionId));
+                + (sessionId == null ? "" : " session=" + sessionId) + " link=" + link);
     }
 
     private final class ConnectionHandler extends ChannelInboundHandlerAdapter {

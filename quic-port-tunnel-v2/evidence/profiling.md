@@ -1,5 +1,7 @@
 # 吞吐与耗时剖析
 
+> 本文件是 Windows 20 逻辑核本机回环的早期剖析。远端 2 vCPU 上预热后的 CPU/Mbps 对照与火焰图结论不同：调优前 QUIC 的 CPU 成本约为旧版 1.95 倍，主要花在逐包系统调用/Netty 处理而非加密，见 [verification.md](verification.md) §4.8–§4.9 和 [remote-comparison.md](remote-comparison.md) §5。按该结论把 `maxDatagram` 提到 8/16 KiB、服务端 `ioThreads=2`、`tcpChunk=64K` 后，128 KiB 从约 97 个 QUIC 包降到约 8 个，复测达 628.2 Mbps / 1.608 核，与旧版 605.1 Mbps / 1.716 核持平略优，见验收 §4.10。本机多核环境下旧版可扩展到 5–8 个 EventLoop；2 vCPU 上服务端多 EventLoop 收益约 0–13%，逐包成本更主要。
+
 ## 1. 方法与条件
 
 - 本机回环：Windows 11，i7-13650HX（14 核 / 20 逻辑核），JDK 11.0.24，Netty 4.2.18。

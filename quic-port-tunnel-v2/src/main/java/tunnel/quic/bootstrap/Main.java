@@ -8,7 +8,7 @@ import io.netty.channel.ChannelInitializer;
 import io.netty.handler.codec.quic.QuicChannel;
 import io.netty.handler.codec.quic.QuicStreamChannel;
 import io.netty.util.AttributeKey;
-import tunnel.quic.client.session.ClientSession;
+import tunnel.quic.client.session.ClientPool;
 import tunnel.quic.core.spi.Invoker;
 import tunnel.quic.server.binding.BindingRegistry;
 import tunnel.quic.server.session.ServerSession;
@@ -42,18 +42,22 @@ public final class Main {
         if (args.length != 2 || !(args[0].equals("server") || args[0].equals("client"))) {
             throw new IllegalArgumentException("Usage: server|client config.yml or public-key identity.p12 public.pem");
         }
-        try (Runtime runtime = new Runtime()) {
-            if (args[0].equals("server")) {
-                runServer(new Settings.Server(Path.of(args[1])), runtime);
-            } else {
-                runClient(new Settings.Client(Path.of(args[1])), runtime);
+        if (args[0].equals("server")) {
+            Settings.Server config = new Settings.Server(Path.of(args[1]));
+            try (Runtime runtime = new Runtime(config.ioThreads())) {
+                runServer(config, runtime);
+            }
+        } else {
+            Settings.Client config = new Settings.Client(Path.of(args[1]));
+            try (Runtime runtime = new Runtime(config.ioThreads())) {
+                runClient(config, runtime);
             }
         }
     }
 
     private static void runServer(Settings.Server config, Runtime runtime) throws Exception {
         Tls.KeyContext identity = Tls.server(config.identity);
-        SessionRegistry registry = new SessionRegistry();
+        SessionRegistry registry = new SessionRegistry(config.limits.sessionsPerClient);
         BindingRegistry bindings = new BindingRegistry(config.bindAddress, runtime, config.limits);
         Invoker invoker = new Invoker(config.limits.filters);
         NettyServer netty = new NettyServer(runtime, identity.context, config.limits);
@@ -111,7 +115,7 @@ public final class Main {
     }
 
     private static void runClient(Settings.Client config, Runtime runtime) throws Exception {
-        ClientSession client = new ClientSession(config, runtime);
+        ClientPool client = new ClientPool(config, runtime);
         CompletionStage<Void> ready = client.start();
         CountDownLatch stopped = new CountDownLatch(1);
         java.lang.Runtime.getRuntime().addShutdownHook(new Thread(() -> {

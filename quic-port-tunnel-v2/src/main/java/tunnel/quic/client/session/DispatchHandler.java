@@ -94,7 +94,7 @@ public final class DispatchHandler extends ChannelInboundHandlerAdapter {
         OpeningHandler(QuicStreamChannel stream, Codec.Decoder decoder) {
             this.stream = stream;
             this.decoder = decoder;
-            this.firstFrame = session.runtime().after(session.limits().openMillis, () -> {
+            this.firstFrame = session.after(session.limits().openMillis, () -> {
                 if (mux == null && stream.isOpen()) rejectStream(stream);
             });
         }

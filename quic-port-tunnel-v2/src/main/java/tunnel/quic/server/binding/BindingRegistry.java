@@ -15,7 +15,8 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * 静态映射注册事务：整批预留、逐项监听、全部成功才提交，失败整批回收。R03
+ * 静态映射注册事务：整批预留、逐项监听、全部成功才提交，失败整批回收。
+ * 同一 clientId 的多条连接加入同一个 PortBinding，端口只监听一次。R03/R09
  */
 public final class BindingRegistry {
     private final InetAddress bindAddress;
@@ -41,50 +42,88 @@ public final class BindingRegistry {
     }
 
     public CompletableFuture<Void> bind(ServerSession owner, List<MappingSpec> mappings) {
-        List<PortBinding> batch = new ArrayList<>();
-        for (MappingSpec mapping : mappings) {
-            PortBinding binding = new PortBinding(this, owner, mapping, bindAddress, runtime, limits);
-            if (reserved.putIfAbsent(binding.key(), binding) != null) {
-                for (PortBinding created : batch) created.close(false);
-                return CompletableFuture.failedFuture(new Failure(ErrorCode.CONFLICT, mapping.id));
+        List<PortBinding> created = new ArrayList<>();
+        List<PortBinding> joined = new ArrayList<>();
+        List<CompletableFuture<Void>> waits = new ArrayList<>();
+        synchronized (this) {
+            for (MappingSpec mapping : mappings) {
+                String key = mapping.protocol + ":" + mapping.remotePort;
+                PortBinding existing = reserved.get(key);
+                if (existing == null) {
+                    PortBinding binding = new PortBinding(this, owner, mapping, bindAddress, runtime, limits);
+                    binding.join(owner);
+                    reserved.put(key, binding);
+                    created.add(binding);
+                    waits.add(binding.ready());
+                } else if (existing.clientId().equals(owner.clientId())
+                        && !existing.closing() && existing.spec().equals(mapping)) {
+                    existing.join(owner);
+                    joined.add(existing);
+                    waits.add(existing.ready());
+                } else {
+                    rollback(owner, created, joined);
+                    return CompletableFuture.failedFuture(new Failure(ErrorCode.CONFLICT, mapping.id));
+                }
             }
-            batch.add(binding);
         }
         CompletableFuture<Void> result = new CompletableFuture<>();
-        bindNext(owner, batch, 0, result);
+        bindNext(owner, created, joined, waits, 0, result);
         return result;
     }
 
-    private void bindNext(ServerSession owner, List<PortBinding> batch, int index, CompletableFuture<Void> result) {
+    private void bindNext(ServerSession owner, List<PortBinding> created, List<PortBinding> joined,
+                          List<CompletableFuture<Void>> waits, int index, CompletableFuture<Void> result) {
         if (owner.closed() || owner.draining()) {
-            for (PortBinding binding : batch) binding.close(false);
+            rollback(owner, created, joined);
             result.completeExceptionally(new Failure(ErrorCode.BAD_STATE, null));
             return;
         }
-        if (index == batch.size()) {
-            for (PortBinding binding : batch) binding.publish();
-            result.complete(null);
+        if (index == created.size()) {
+            for (PortBinding binding : created) binding.publish();
+            CompletableFuture.allOf(waits.toArray(new CompletableFuture[0])).whenComplete((ignored, failure) -> {
+                if (failure == null) {
+                    result.complete(null);
+                } else {
+                    rollback(owner, created, joined);
+                    Throwable cause = failure instanceof java.util.concurrent.CompletionException
+                            ? failure.getCause() : failure;
+                    result.completeExceptionally(cause instanceof Failure
+                            ? cause : new Failure(ErrorCode.BIND_FAILED, null));
+                }
+            });
             return;
         }
-        PortBinding binding = batch.get(index);
+        PortBinding binding = created.get(index);
         ChannelFuture listen = binding.listen();
         listen.addListener(done -> {
             if (!done.isSuccess() || binding.closing()) {
-                for (PortBinding created : batch) created.close(false);
+                binding.close(false);
+                rollback(owner, created, joined);
                 result.completeExceptionally(new Failure(ErrorCode.BIND_FAILED, binding.spec().id));
             } else {
-                bindNext(owner, batch, index + 1, result);
+                bindNext(owner, created, joined, waits, index + 1, result);
             }
         });
     }
 
     public void remove(ServerSession owner, boolean drain) {
-        for (PortBinding binding : List.copyOf(reserved.values())) {
-            if (binding.owner() == owner) binding.close(drain);
+        List<PortBinding> snapshot;
+        synchronized (this) {
+            snapshot = List.copyOf(reserved.values());
+        }
+        for (PortBinding binding : snapshot) {
+            if (binding.hasMember(owner)) binding.leave(owner, drain);
         }
     }
 
     void release(PortBinding binding) {
-        reserved.remove(binding.key(), binding);
+        synchronized (this) {
+            reserved.remove(binding.key(), binding);
+        }
+    }
+
+    private void rollback(ServerSession owner, List<PortBinding> created, List<PortBinding> joined) {
+        for (PortBinding binding : joined) binding.leave(owner, false);
+        for (PortBinding binding : created) binding.close(false);
     }
 }

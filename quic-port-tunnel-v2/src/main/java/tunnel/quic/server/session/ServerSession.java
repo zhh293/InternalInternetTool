@@ -29,12 +29,11 @@ import tunnel.quic.transport.quic.QuicChannelAdapter;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -53,9 +52,9 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
     private final SessionRegistry registry;
     private final Invoker invoker;
     private final QuicChannel connection;
-    private final Map<Long, ServerFlow> flows = new HashMap<>();
-    private final Set<ServerFlow> allFlows = new HashSet<>();
-    private final Set<Runnable> tcpWaiters = new LinkedHashSet<>();
+    private final Map<Long, ServerFlow> flows = new ConcurrentHashMap<>();
+    private final Set<ServerFlow> allFlows = ConcurrentHashMap.newKeySet();
+    private final Set<Runnable> tcpWaiters = ConcurrentHashMap.newKeySet();
 
     private Channel control;
     private String clientId;
@@ -63,9 +62,9 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
     private Settings.Permission permission;
     private boolean rejected;
     private boolean registeredOrPending;
-    private boolean closed;
-    private boolean draining;
-    private int datagramLimit;
+    private volatile boolean closed;
+    private volatile boolean draining;
+    private volatile int datagramLimit;
     private int tcp;
     private int udp;
     private int opening;
@@ -92,7 +91,7 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
         this.connection = connection;
         lastActivity = System.nanoTime();
         metrics.add("sessions", 1);
-        deadline = runtime.after(limits.loginMillis, () -> close("login_timeout"));
+        deadline = runtime.after(connection.eventLoop(), limits.loginMillis, () -> close("login_timeout"));
     }
 
     public void install() {
@@ -112,7 +111,7 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
                         + " lost=" + stats.lost() + " retrans=" + stats.retrans()
                         + " pmtu=" + stats.pmtu());
             }
-            if (!closed) runtime.after(interval, this::pathStats);
+            if (!closed) runtime.after(connection.eventLoop(), interval, this::pathStats);
         });
     }
 
@@ -187,7 +186,8 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
         sessionId = UUID.randomUUID().toString();
         authenticated();
         send(ControlMessage.loginOk(sessionId, datagramLimit > 0));
-        System.out.println("session=" + sessionId + " state=AUTHENTICATED client=" + clientId);
+        System.out.println("session=" + sessionId + " state=AUTHENTICATED client=" + clientId
+                    + " thread=" + connection.eventLoop());
     }
 
     private void rejectLogin(ErrorCode code) {
@@ -260,7 +260,7 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
     }
 
     private void scheduleHeartbeat() {
-        heartbeat = runtime.after(limits.heartbeatMillis, () -> {
+        heartbeat = runtime.after(connection.eventLoop(), limits.heartbeatMillis, () -> {
             if (closed) return;
             long idle = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastActivity);
             if (idle >= limits.deadMillis) {
@@ -287,7 +287,7 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
         });
     }
 
-    public boolean admit(ServerFlow flow) {
+    public synchronized boolean admit(ServerFlow flow) {
         if (closed || draining || opening >= limits.opening
                 || (flow.udp() ? udp >= limits.udp : tcp >= limits.tcp)) {
             metrics.count("flow.reject.capacity");
@@ -301,30 +301,43 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
         return true;
     }
 
-    public void activated(ServerFlow flow) {
+    public synchronized void activated(ServerFlow flow) {
         --opening;
         metrics.add("opening", -1);
         metrics.add(flow.udp() ? "active.udp" : "active.tcp", 1);
+        if (sessionId != null) {
+            metrics.count("served." + (flow.udp() ? "udp" : "tcp") + "." + sessionId.replace("-", ""));
+        }
     }
 
-    public void attach(ServerFlow flow, long streamId) {
+    /** 端口组选会话时使用：未关闭、未排空且对应协议仍有名额。R09 */
+    public synchronized boolean usable(boolean datagram) {
+        if (closed || draining || !connection.isActive() || opening >= limits.opening) return false;
+        return datagram ? udp < limits.udp : tcp < limits.tcp;
+    }
+
+    public synchronized void attach(ServerFlow flow, long streamId) {
         if (flows.putIfAbsent(streamId, flow) != null) throw new IllegalStateException("duplicate native stream");
     }
 
     public void remove(ServerFlow flow) {
-        allFlows.remove(flow);
-        if (flow.streamId() >= 0) flows.remove(flow.streamId(), flow);
-        if (flow.udp()) --udp;
-        else --tcp;
-        if (flow.ready()) metrics.add(flow.udp() ? "active.udp" : "active.tcp", -1);
-        else {
-            --opening;
-            metrics.add("opening", -1);
+        boolean stop;
+        synchronized (this) {
+            allFlows.remove(flow);
+            if (flow.streamId() >= 0) flows.remove(flow.streamId(), flow);
+            if (flow.udp()) --udp;
+            else --tcp;
+            if (flow.ready()) metrics.add(flow.udp() ? "active.udp" : "active.tcp", -1);
+            else {
+                --opening;
+                metrics.add("opening", -1);
+            }
+            stop = draining && tcp == 0;
         }
-        if (draining && tcp == 0) close("stopped");
+        if (stop) close("stopped");
     }
 
-    public boolean reserveTcp(String direction, int bytes) {
+    public synchronized boolean reserveTcp(String direction, int bytes) {
         if (tcpBytes + bytes > limits.tcpBudget) return false;
         tcpBytes += bytes;
         metrics.add("tcp.bytes." + direction, bytes);
@@ -332,12 +345,12 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
         return true;
     }
 
-    public void releaseTcp(String direction, int bytes) {
+    public synchronized void releaseTcp(String direction, int bytes) {
         tcpBytes -= bytes;
         metrics.add("tcp.bytes." + direction, -bytes);
         if (bytes == 0 || tcpWaiters.isEmpty() || wakeScheduled || closed) return;
         wakeScheduled = true;
-        runtime.execute(() -> {
+        connection.eventLoop().execute(() -> {
             wakeScheduled = false;
             List<Runnable> waiting = List.copyOf(tcpWaiters);
             tcpWaiters.clear();
@@ -345,15 +358,15 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
         });
     }
 
-    public void waitForTcp(Runnable waiter) {
+    public synchronized void waitForTcp(Runnable waiter) {
         tcpWaiters.add(waiter);
     }
 
-    public void cancelTcpWait(Runnable waiter) {
+    public synchronized void cancelTcpWait(Runnable waiter) {
         tcpWaiters.remove(waiter);
     }
 
-    public boolean reserveDatagram(UdpAssociation association, int bytes) {
+    public synchronized boolean reserveDatagram(UdpAssociation association, int bytes) {
         if (association.udpPackets >= limits.udpAssociationPackets
                 || association.udpBytes + bytes > limits.udpAssociationBytes) {
             metrics.count("udp.drop.association_limit");
@@ -373,7 +386,7 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
         return true;
     }
 
-    public void releaseDatagram(UdpAssociation association, int bytes) {
+    public synchronized void releaseDatagram(UdpAssociation association, int bytes) {
         --udpPackets;
         --association.udpPackets;
         udpBytes -= bytes;
@@ -384,6 +397,17 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
 
     public DatagramSender.Result sendDatagram(long streamId, ByteBuf payload) {
         if (connection == null || closed) return DatagramSender.Result.CLOSED;
+        if (!connection.eventLoop().inEventLoop()) {
+            ByteBuf copy = payload.retainedDuplicate();
+            connection.eventLoop().execute(() -> {
+                try {
+                    if (!closed) DatagramSender.send(connection, streamId, copy, datagramLimit);
+                } finally {
+                    copy.release();
+                }
+            });
+            return DatagramSender.Result.ACCEPTED;
+        }
         return DatagramSender.send(connection, streamId, payload, datagramLimit);
     }
 
@@ -430,30 +454,47 @@ public final class ServerSession extends ChannelInboundHandlerAdapter {
     }
 
     public void drain() {
-        if (closed || draining) return;
-        draining = true;
+        List<ServerFlow> snapshot;
+        synchronized (this) {
+            if (closed || draining) return;
+            draining = true;
+            snapshot = List.copyOf(allFlows);
+        }
         bindings.remove(this, true);
-        for (ServerFlow flow : List.copyOf(allFlows)) {
+        for (ServerFlow flow : snapshot) {
             if (flow.udp() || !flow.ready()) flow.finish("draining", true);
         }
-        if (closed) return;
-        if (tcp == 0) close("stopped");
-        else drainDeadline = runtime.after(limits.drainMillis, () -> close("drain_timeout"));
+        boolean stop;
+        synchronized (this) {
+            stop = closed || tcp == 0;
+            if (!stop && drainDeadline == null) {
+                drainDeadline = runtime.after(connection.eventLoop(), limits.drainMillis, () -> close("drain_timeout"));
+            }
+        }
+        if (stop) close("stopped");
     }
 
     public void close(String reason) {
-        if (closed) return;
-        closed = true;
-        metrics.count("session.close." + reason);
-        metrics.add("sessions", -1);
-        runtime.cancel(deadline);
-        runtime.cancel(heartbeat);
-        runtime.cancel(drainDeadline);
+        List<ServerFlow> snapshot;
+        Channel controlChannel;
+        QuicChannel connectionChannel;
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            metrics.count("session.close." + reason);
+            metrics.add("sessions", -1);
+            runtime.cancel(deadline);
+            runtime.cancel(heartbeat);
+            runtime.cancel(drainDeadline);
+            snapshot = List.copyOf(allFlows);
+            controlChannel = control;
+            connectionChannel = connection;
+        }
         registry.remove(clientId, this);
         bindings.remove(this, false);
-        for (ServerFlow flow : List.copyOf(allFlows)) flow.finish(reason, false);
-        if (control != null) control.close();
-        connection.close();
+        for (ServerFlow flow : snapshot) flow.finish(reason, false);
+        if (controlChannel != null) controlChannel.close();
+        if (connectionChannel != null) connectionChannel.close();
         System.out.println("session=" + sessionId + " close=" + reason
                 + (clientId == null ? "" : " client=" + clientId));
     }

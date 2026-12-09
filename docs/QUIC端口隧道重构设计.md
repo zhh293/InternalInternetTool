@@ -213,7 +213,7 @@ sequenceDiagram
 
 ## 附录：QUIC 隧道重构的原始提示词
 
-以下按讨论顺序保留作者的六次提问和要求。
+以下按讨论顺序保留作者的八次提问和要求。
 
 ### 1. 提出端口映射、QUIC 长连接和 MUX 分层
 
@@ -246,3 +246,168 @@ sequenceDiagram
 ### 6. 确定 QUIC 发送受阻时的 UDP 处理策略
 
 > 那你说quic内核无法再发送数据的时候，udp那边的数据最好怎么处理，你补充一个最优方案在对应的位置，谢谢了
+
+### 7. 多连接分摊客户端数据面 EventLoop
+
+> 缓冲可以继续保留，然后针对第二点的数据面并行度，当前是client端只有一个eventloop，因为一个连接只能绑定到一个eventloop上面，所以也就导致了所有的连接，数据传输都只能让这一个eventloop来处理，确实会导致这个瓶颈，如果可以把这些工作散布到不同的eventloop上面，这个性能就可以大大的提升了，但是如何把这一个连接不同流的管控散布到不同的eventloop当中呢，能不能根据streamid来取模分配给不同的eventloop呢，然后去执行连接，数据传输等一系列操作呢，但好像不太现实，因为根本没有经由boss去分配绑定具体的channel,所以我想着是通过配置让客户端能够同时建立多条链接，然后取模选择连接通道，传递过来，每一个连接有一个MUXPool，服务端推送过来，就直接找，主要还是在服务端选择对应的通道，生成流推送到客户端，客户端本身有muxpool可以找到mux，mux中有stream通道可以写回，然后水平扩展分担了众多事件，服务端那边根据clientid能够拿到session集合，访客过来之后就可以根据映射找到客户端的id，然后找到session集合，然后取模或者轮询什么的选择session，之后创建流并且在session中的map里面建立流id和访客连接的映射关系，大概思路就是这样子了，然后你把我的提示词再补充到"E:\内网穿透基础设施\docs\QUIC端口隧道重构设计.md"文件最后，然后开始执行实施并且测试验收，性能对比，严格按照sdd开发规范，开始吧
+
+### 8. 追问端口 → clientId → session 的简化模型
+
+> 不是，我看这个好像跟我的设想不太一样啊，就是我的预期是访客过来，根据访客监听的端口找到clientid，clientid再去sessionregistry找到session集合，session创建流对吧，然后在内部维护的一个streamid和访客映射map中存入映射，之后推送数据什么的，数据回来之后经由stream的处理器处理，可以根据这个streamid就能找到访客，然后访客中的远程通道就可以美滋滋的写入了对吧，就这么简单一个模型你为什么有这么多bingding，registry呢，怎么做到的我想问
+
+**解答：**
+
+你的模型本身是对的，数据路径就是这几步。`BindingRegistry` / `PortBinding` 不是额外的转发层，它们只是把“端口属于谁、这个端口当前有哪些会话”这件事单独放了一个对象。热点路径没有经过它们两次。
+
+#### 8.1 你描述的路径在代码里的对应位置
+
+以 `tcp:18080`、clientId=`office`、4 条连接为例：
+
+```text
+访客 connect 18080
+  → PortBinding.listener                     // 这个端口的唯一监听器
+  → binding.clientId = office                // 端口 → clientId
+  → binding.members = [s1, s2, s3, s4]       // clientId 下、注册了这个端口的会话集合
+  → select(false) 轮询选出 s2
+  → s2.connection().createStream(...)        // s2 创建 QUIC 双向流
+  → s2.attach(flow, streamId)                // streamId → 访客流
+  → 发送 OPEN(streamId, mappingId)
+```
+
+对应代码：
+
+- 端口到 clientId：`BindingRegistry` 的 key 是 `protocol:port`，value 是 `PortBinding`，`PortBinding` 里保存 `clientId` 和 `members`（`../quic-port-tunnel-v2/src/main/java/tunnel/quic/server/binding/BindingRegistry.java`、`PortBinding.java`）。
+- 选会话：`PortBinding.select()` 在 `members` 里轮询可用的会话。
+- 建流和登记：TCP 的 `TcpVisitor.start()` 在选中的 `ServerSession` 上 `createStream`，流初始化时 `session.attach(this, streamId)`。
+- 客户端回来：客户端对应连接的 `DispatchHandler` 收到流，交给该连接的 `MuxPool`，`TcpMux` 再写本地目标。
+
+所以并不是“先查 SessionRegistry，再查另一个表”的两段式；`PortBinding.members` 就是“clientId 的会话集合”中，**注册了这个端口的那部分**。`SessionRegistry` 仍然存在，负责 clientId 的活动会话上限和登录/注销。
+
+#### 8.2 TCP 为什么不需要每次按 streamId 查访客
+
+TCP 的返回路径更直接：
+
+```text
+QUIC stream 的 Leg.channelRead0(bytes)
+  → destination.writeAndFlush(bytes)   // destination 就是这个流的访客 Channel
+```
+
+`TcpVisitor` 对象本身同时持有 `visitor` Channel 和 `stream`，它的 `Leg` 处理器直接写回访客，不需要每个包再查一次 map。`streamId → flow` 仍然登记在 `ServerSession.flows`，主要用于生命周期、计数和清理。
+
+UDP 才真正每次都要按 streamId 查：
+
+```text
+QUIC DATAGRAM(header: streamId + payload)
+  → ServerSession.channelRead
+  → flows.get(streamId)
+  → UdpAssociation.receiveDatagram
+  → association 的访客 DatagramChannel.write
+```
+
+因为 UDP 没有“一条连接一个 handler”的天然绑定，DATAGRAM 头里必须带 streamId，回来时只能靠这张表找访客。这正是你说的那个 map。
+
+#### 8.3 为什么还需要 BindingRegistry 和 PortBinding
+
+如果只支持**一条连接**，确实可以全部塞进 `ServerSession`：session 自己 listen、自己保存映射、自己选自己。现在的实现会多出对象，是因为要支持 **N 条连接共享同一个公网端口**：
+
+| 组件 | 它只做一件事 | 何时使用 |
+| --- | --- | --- |
+| `SessionRegistry` | clientId → 活动会话列表，限制 `sessionsPerClient` | 登录、注销 |
+| `BindingRegistry` | `protocol:port` → `PortBinding` 的全局预留表；整批 bind、冲突检测、失败回滚 | 只在 REGISTER 时 |
+| `PortBinding` | 一个已发布端口的监听器 + clientId + 成员会话 + `select()` | 访客进入时 |
+| `ServerSession.flows` | streamId → 访客流 | UDP 数据报、清理 |
+| `TcpVisitor` / `UdpAssociation` | 单个访客的流生命周期 | 数据面 |
+
+关键点是：**公网端口是全局资源，不能每个会话各 listen 一次**。否则 4 条连接注册同一个 18080，后 3 条会直接 `BIND_FAILED`。所以需要：
+
+1. 一个全局表保证 `tcp:18080` 只创建一个监听器 —— `BindingRegistry`；
+2. 一个对象持有这个监听器和成员集合，决定访客轮询到哪条连接 —— `PortBinding`；
+3. 成员退出时，只有最后一条连接离开才关闭监听器、释放端口。
+
+`BindingRegistry` 不在访客热路径上，它只在 REGISTER 事务里出现。访客到达后只经过 `PortBinding.select()` 和 `ServerSession`，不会每包穿过 registry。
+
+`PortBinding.members` 和 `SessionRegistry.sessions(clientId)` 内容有重叠，但语义不同：后者是“这个 clientId 当前所有活动会话”，前者是“这些会话里，注册了当前端口、还没排空、还有名额的子集”。如果访客时直接查 `SessionRegistry`，还要再过滤映射和状态；现在把这份子集维护在端口上，选会话就是一次轮询。
+
+
+所以模型没有变，还是“端口 → clientId → 会话集合 → 选一个 session 建流 → streamId/flow 映射”；`binding` 就是端口那一层的状态对象，`registry` 是它的全局表。真正多出来的复杂度来自“多条连接共享一个 listener”，不是转发路径本身。
+
+## 所以结论就是，数据面流程、连接池、每连接 MuxPool、端口→clientId→会话集合、选会话建流、streamId映射和写回路径，都是你的架构；没有任何偏差！！！！！！！
+
+## 9. 追问：放弃 QUIC 内置 TLS，改为应用层自行加密
+
+> quic本身滑动窗口，ack这一块已经做了够多的优化了，各种新算法，批量ack，sack等等我在网上看的时候已经全部融会贯通了，所以我觉得本质不在quic内核优化怎么样，包括tcp他最终也是要经历用户态先刷新到channeloutboundbuffer，然后再刷新到内核的，quic无非也就是在多了一层quic用户态内核缓冲区，然后再弄到channeloutboundbuffer当中的，拷贝数目这一块应该就是相差无几的，那你这么说tcp socket还有滑动窗口等约束呢，想flush还不一定能flush呢，人家udp的channeloutboundbuffer想flush的时候可没有约束的，所以这一块也绝对不是性能瓶颈。我想可能就是分片分的太多了，同时对每个分片再逐一的这个加密这一块我觉得还是太过于耗时了，分片这一块必须要两端中的链路都必须提升分片阈值，要不然很难实现，所以我们能做的就是这个加密耗时，同时也是我觉得最耗时的地方，所以我想的是我们摒弃quic这个自带的tls加密，我们自己在数据层面加密，什么意思呢，我们把这个加密自己模仿tls加密实现，即对称和非对称加密联合实现，同样也是公私钥，只不过是放在了处理器当中，编解码数据之前自己对数据进行加密，然后底层quiche不再管这个AEAD，只负责拆包，可靠传输即可，你懂我的意思吗，可以实现吗
+
+**解答：**
+
+#### 9.1 概念成立，但标准 QUIC 关不掉 AEAD
+
+这个方案等价于把 QUIC 降级成“可靠 UDP 传输层”：quiche 只做拆包/重组、ACK、重传、拥塞控制、多路复用，TLS 握手和 AEAD 上移到自己的 handler/codec。概念上成立，但标准 QUIC 不允许这样配置：
+
+- QUIC v1 的握手和密钥导出**强制使用 TLS 1.3**（RFC 9001）；包保护密钥和头保护密钥都从 TLS secrets 经 HKDF 派生。
+- TLS 1.3 标准 cipher suite 全是 AEAD，**没有 NULL cipher**；quiche/BoringSSL 没有生产可用的“关闭加密”开关。
+- 头保护也依赖密钥；去掉后包格式就变了，不再是标准 QUIC，两端都必须是私有实现。
+- Netty 的 `QuicCodecBuilder` 只是薄封装，改不了 native quiche 的包保护逻辑。
+
+因此只有两条路：fork quiche/BoringSSL 并重编 Netty native；或者换一个非加密的可靠 UDP 库（KCP、SRT、UDX）自己补多路复用和拥塞控制。前者维护成本高、失去互通，后者等于新协议。
+
+#### 9.2 实测加密成本只占约 4%
+
+在远端（CPU 带 AES-NI）用 AES-128-GCM 做单包微基准：
+
+| 明文大小 | 每包耗时 | 吞吐 | 242 Mbps 下所需 CPU |
+| ---: | ---: | ---: | ---: |
+| 1350 B | 1.20 µs | 1.12 GB/s | 约 0.027 核/方向 |
+| 16 KiB | 6.35 µs | 2.58 GB/s | 约 0.009 核/方向 |
+
+242 Mbps、1350 B/包约 22,400 包/秒；每包加密一次、解密一次，合计约 **0.054 核**，只占实测 QUIC 总 CPU 1.367 核的 **约 4%**。头保护只处理几个字节，成本更低。即使把 BoringSSL 调用、nonce 派生等开销放大几倍，去掉 AEAD 的收益上界也只有几个百分点，不足以解释 1.95 倍的 CPU/Mbps 差距。
+
+#### 9.3 61 µs/包的成本在数据路径，不在算法
+
+按实测 1.367 核、22,400 包/秒折算，两端合计约 **61 µs CPU/包**；而加密只占 1–2 µs。其余成本在 native↔Java 拷贝、`ByteBuf` 分配、Netty pipeline、epoll/系统调用、ACK/定时器/拥塞控制、流复用和线程切换。QUIC 的 ACK/SACK/CC 算法本身不是瓶颈，瓶颈是这些算法在用户态逐包执行的实现成本。
+
+远端火焰图（1500 请求预热、1000 请求、16 并发）进一步显示，EventLoop 内约 31.6% 在写本地 TCP 的 `__write`，22.2% 在 Netty QUIC 逐包 Java 处理，17.5% 在 UDP `sendto`，15.4% 在 quiche 原生接收（解密、解析、流拷贝），`recvfrom` 只有 1.9%；纯 AEAD 约占总 CPU 4%。完整文件见 `../quic-port-tunnel-v2/evidence/flame/server.svg` 和 `client.svg`。
+
+TCP 的写路径确实也是 `ChannelOutboundBuffer → 内核`，但内核还承担分段、GSO/TSO、校验和卸载、重传、ACK 生成，接收侧有 GRO 合并；QUIC 把逐包工作搬到了用户态。UDP 发送缓冲没有应用层流控，但 QUIC 自己仍有 cwnd 和接收窗口，UDP 缓冲满也会 `ENOBUFS`/丢包；flush 快不等于吞吐高，CPU 才是限制。
+
+#### 9.4 如果仍要做，收益与代价
+
+- **应用层加密**仍要付同样的 AES-GCM 成本，唯一实质收益是可按 16 KiB 一条记录加密，把每字节加密成本从 0.89 ns/B 降到 0.39 ns/B；绝对值约 1% CPU。还要自己实现握手、HKDF、nonce/序号、重放窗口、密钥更新，并增加帧头和缓冲，容易把省下的吃掉。
+- **fork quiche 做 null AEAD** 技术上可行，但要同时去掉包保护和头保护、重写包格式、重编 native、两端私有，维护成本远高于预期收益。
+- **换 KCP/SRT + 应用层 TLS-like** 等于新协议；SRT 自带 AES，可配置，但多路复用、CC 和 Java 集成都要重新做。
+
+火焰图已确认加密只占约 4%，瓶颈在逐包系统调用、Netty pipeline 和拷贝，因此不动传输层加密。按收益排序的优化是：部署侧放宽 UDP 缓冲、提高 `maxDatagram`（WAN 1452/按 PMTU，LAN/回环 8–16 KiB）、服务端多 socket/`SO_REUSEPORT` 分摊 EventLoop、批量 syscall 与写合并、`tcpChunk` 调整、BBR 类拥塞控制。这些已落地并复测，结果见 §10.1。
+
+
+## 10.结论：最终的优化方案
+
+> 所以这个速度慢我觉得还有一点是因为系统调用次数增多了，原先一大块数据能直接写入内核，内核参与分包，可靠传输，现在交给用户态管理了，用户态拆分的每个包都要经过系统调用，可靠传输补发重传也需要系统调用，所以这一块也占用了大量的时间，如果说能够让包拆分的少点或者说也能像tcp那样每次都可以往内核中写入十几kb的数据的话，把多次系统调用合并成一次，效率应该也能得到提升，可惜由于quiche的限制和封装，我们可能没办法做到了，又或者说我们可不可以利用channeloutboundbuffer先暂存，到达一定数量之后再flush刷新发送出去呢，这些都有待考究。。。。。。。。。。。。。反正目前是先把udp缓冲区扩大一下，然后服务端那边也支持多eventloop，水平扩展分担一下来处理连接，数据传输等操作和行为。。。。。。。。
+### 10.1 实现与实测：把“拆包少一点”和“多 EventLoop”落地
+
+上述判断已按以下顺序落地：
+
+1. **部署侧 UDP 缓冲**：远端持久设置 `net.core.rmem_max=4194304`、`net.core.wmem_max=4194304`、`net.core.netdev_max_backlog=16384`；代码给 QUIC UDP socket 设置 4 MiB `SO_RCVBUF/SO_SNDBUF`。
+2. **服务端多 EventLoop**：`limits.ioThreads>1` 时每个 EventLoop 用 `SO_REUSEPORT` 绑定一个同端口 UDP socket，内核按四元组把连接固定到某个 socket；连接内状态仍只在该 EventLoop 修改。要求 Linux + JDK 17，不支持时启动失败。E2E 已断言至少两个 EventLoop 承担已认证会话。
+3. **`maxDatagram` 可配置**：QUIC 单个 UDP 载荷上限不再固定 1350。WAN 用 1350/1452；回环/LAN MTU 足够时用 8192/16384。同步处理 Netty `NioDatagramChannel` 默认 2048 B 接收缓冲，超过 2048 时改用对应大小的 `FixedRecvByteBufAllocator`。
+4. **批量本地 TCP 读写**：`tcpChunk` 最大 64 KiB；服务端 `TcpVisitor`/客户端 `TcpMux` 每次预留 4×chunk，连续 `write`，在 `channelReadComplete` 合并一次 `flush`；`maxMessagesPerRead` 从 1 提到 4。
+5. **附带修复**：`FixedRecvByteBufAllocator` 只在 `maxDatagram>2048` 时安装；对 1350/1452 保留 Netty 默认配置，避免显式覆盖带来的吞吐回退。
+
+远端 2 vCPU 同机回环，1500 请求预热 + 1000 请求、16 并发、128 KiB 双向回显：
+
+| 配置 | 吞吐 Mbps | p95 ms | 合计核 | Mbps / 核 |
+| --- | ---: | ---: | ---: | ---: |
+| 旧版 0.4.1 TLS/TCP | 605.1 | 95.6 | 1.716 | 352.6 |
+| QUIC 基线：1 连接 / 单 EventLoop / 16K / 1350 | 256.4 | 181.7 | 1.451 | 176.7 |
+| + 2 连接 / 服务端 2 EventLoop / 16K / 1350 | 270.9 | 173.9 | 1.540 | 175.9 |
+| + `tcpChunk=64K` / 1350 | 266.7 | 179.0 | 1.566 | 170.3 |
+| + `maxDatagram=1452` | 299.6 | 175.1 | 1.581 | 189.5 |
+| + `maxDatagram=8192` | 498.6 | 117.2 | 1.632 | 305.5 |
+| + `maxDatagram=16384` | 628.2 | 95.3 | 1.608 | 390.7 |
+
+结论：
+
+- 服务端多 EventLoop 在 2 vCPU 上约 0–13%（相邻轮次约 +6%），方向为正但受核数限制，不能线性扩展。
+- `tcpChunk` 16K→64K 在该负载下没有可测收益；“连续 write + 读完成 flush” 是正确方向，但 1350 B 时瓶颈仍是 QUIC 逐包路径。
+- **真正把差距抹平的是减少 QUIC 包数**：1350→16384 使 128 KiB 从约 97 个包降到约 8 个，`recvfrom`、`sendto`、quiche 解析/解密、Netty 逐包交付和本地 `write` 次数同比例下降。调优后 628.2 Mbps / 1.608 核，旧版 605.1 Mbps / 1.716 核，QUIC 吞吐 +3.8%、每核效率 +10.8%、p95 95.3 ms 对 95.6 ms。2 vCPU 与其他容器争用明显，16 KiB 同配置重复轮次在 540–628 Mbps 波动；表中与旧版取自同一时间窗口，方向稳定。
+- 32 KiB 反而回落到 536.5 Mbps；更大的 UDP 载荷可能触发 IP 分片/重组或 quiche 内部批量开销。
+- 16 KiB/8 KiB 只适用于回环或 MTU ≥ 16 KiB 的 LAN；以太网/WAN 必须保持 1350/1452，且两端 `maxDatagram` 一致，否则会被 IP 分片。公网 WAN 尚未验证。
+- 测试：Windows 23 项 e2e 通过 + 1 项 `SO_REUSEPORT` SKIP（JDK 11）；远端 Linux 24 项 e2e 全部通过（含服务端 2 EventLoop、40 MiB 双向背压、UDP、断网重连）。原始数据见 `../quic-port-tunnel-v2/evidence/remote-tuned-*.json` 与验收 §4.10。

@@ -9,8 +9,16 @@ clients:
 filters:
   log: 10
 limits:
+  # 与客户端 connections 对齐；默认 1
+  sessionsPerClient: 4
+  # >1 时每个 EventLoop 各绑定一个同端口 UDP socket（SO_REUSEPORT，需 Linux + JDK 17）；
+  # 不支持时启动失败。默认 1
+  ioThreads: 1
   maxClients: 32
   tcp: 64
   udp: 64
+  # QUIC 单个 UDP 载荷上限（两端都需设置）。WAN 用 1350/1452；LAN/回环可用 8192/16384，
+  # 但必须小于路径 MTU，否则会被 IP 分片。默认 1350
+  maxDatagram: 1350
   datagram: true
   datagramQueue: 32

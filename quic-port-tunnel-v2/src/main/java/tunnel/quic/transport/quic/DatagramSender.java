@@ -24,7 +24,7 @@ public final class DatagramSender {
     public static Result send(QuicChannel channel, long streamId, ByteBuf payload, int negotiatedLimit) {
         if (!channel.eventLoop().inEventLoop()) throw new IllegalArgumentException("DATAGRAM must be sent on its event loop");
         int size = payload.readableBytes() + DatagramHeader.LENGTH;
-        if (size > negotiatedLimit || size > QuicChannelAdapter.MAX_DATAGRAM) return Result.OVERSIZE;
+        if (negotiatedLimit <= 0 || size > negotiatedLimit) return Result.OVERSIZE;
         ByteBuf packet = channel.alloc().directBuffer(size, size);
         try {
             DatagramHeader.write(packet, streamId);

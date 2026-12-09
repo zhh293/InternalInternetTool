@@ -3,6 +3,8 @@ server:
   trustedPublicKeyFile: ./server-public.pem
   clientId: office
   credentialFile: ./office.token
+  # 多连接：每条连接独立 EventLoop 和 MuxPool；默认 1
+  connections: 4
 mappings:
   - id: website
     protocol: tcp
@@ -16,6 +18,9 @@ filters:
   log: 10
 limits:
   tcpBudget: 16777216
+  # 本地 TCP 读/写批次基数，最大 64 KiB；服务端会自动按 4 倍批量读并合并 flush
   tcpChunk: 16384
+  # QUIC 单个 UDP 载荷上限（两端都需设置）。WAN 用 1350/1452；LAN/回环可用 8192/16384
+  maxDatagram: 1350
   udpAssociationPackets: 8
   udpSessionPackets: 128
