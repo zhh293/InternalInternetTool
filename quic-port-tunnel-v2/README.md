@@ -8,10 +8,11 @@
 
 ```text
 specs/
-  requirements.md      R01–R09 可验收需求
+  requirements.md      R01–R10 可验收需求
   architecture.md      包边界、对象职责、并发所有权
   wire.md              port-tunnel/1 固定头、消息、样例
-  tasks.md             T01–T09 实施与验收追踪
+  panel.md             本地观测面板的 HTTP/SSE、快照模式与安全约束
+  tasks.md             T01–T10 实施与验收追踪
 src/main/java/tunnel/quic/
   bootstrap/           Main、Settings、Runtime（EventLoop/业务池/时间轮）
   core/spi/            Invoker、Filter、FilterProvider
@@ -24,6 +25,10 @@ src/main/java/tunnel/quic/
   server/session/      ServerSession、SessionRegistry
   server/binding/      BindingRegistry、PortBinding
   server/forward/      ServerFlow、TcpVisitor、UdpAssociation
+  panel/               PanelServer、PanelSource、HTTP/SSE、快照采集
+  launcher/            本地客户端/服务端启动面板、配置校验/生成、子进程管理
+src/main/resources/panel/  离线静态页面（HTML/CSS/JS）
+src/main/resources/launcher/ 启动面板静态页面（客户端与服务端共用）
 config/                客户端/服务端示例
 scripts/               构建、测试、e2e、压力、基准
 evidence/              测试结果、基准原始数据、验收记录
@@ -42,7 +47,8 @@ powershell -File scripts/test.ps1
 
 1. 依赖哈希校验；
 2. `tunnel.quic.UnitTest`（线协议夹具、拆帧/粘帧、非法帧、原始字节移交、DATAGRAM 头、SPI 顺序）；
-3. `scripts/e2e.py`（真实进程、TCP/UDP、注册回滚、重复登录、半关闭、40 MiB 双向背压、UDP 过载、断网重连、4 连接共享端口组、创建者退出后剩余连接继续服务与端口释放）。默认跑 QUIC；设置 `TUNNEL_TRANSPORT=tcp` 可对 TCP/TLS 传输跑同一套用例（跳过 QUIC 专属的 ALPN/链路黑洞检查）。
+3. `scripts/e2e.py`（真实进程、TCP/UDP、注册回滚、重复登录、半关闭、40 MiB 双向背压、UDP 过载、断网重连、4 连接共享端口组、创建者退出后剩余连接继续服务与端口释放、面板 HTTP/SSE 与脱敏）。默认跑 QUIC；设置 `TUNNEL_TRANSPORT=tcp` 可对 TCP/TLS 传输跑同一套用例（跳过 QUIC 专属的 ALPN/链路黑洞检查）。
+4. `tunnel.quic.PanelTest`（面板配置、HTTP 状态码、ETag/304、gzip、SSE、脱敏，见 [panel.md](specs/panel.md)）。
 
 单独运行：
 
@@ -86,6 +92,10 @@ limits:
   sessionsPerClient: 4   # 允许同一 clientId 的活动连接数，需与客户端 connections 对齐
   ioThreads: 1           # >1 时用 SO_REUSEPORT 每 EventLoop 一个 UDP socket（Linux + JDK 17）
   maxDatagram: 1350      # QUIC UDP 载荷上限；WAN 默认 1350，确认路径 MTU 后可 1452；LAN/回环可 8192/16384
+panel:                   # 可选；整段缺省时不启动面板
+  listen: 127.0.0.1:9090 # 默认回环；非回环监听必须配置 tokenFile
+  # tokenFile: ./panel.token
+  refreshMillis: 1000
 ```
 
 客户端：
@@ -110,6 +120,9 @@ mappings:
 limits:
   tcpChunk: 16384        # 读写批次基数，最大 64 KiB
   maxDatagram: 1350      # 必须与服务端一致；WAN 默认 1350，大包需两端和路径 MTU 同时支持
+panel:                   # 可选；与服务端同机时改用不同端口
+  listen: 127.0.0.1:9091
+  refreshMillis: 1000
 ```
 
 启动：
@@ -120,6 +133,65 @@ java -cp "lib/*;build/classes" tunnel.quic.bootstrap.Main client config/client.y
 ```
 
 平台无关的 classpath 分隔符由启动脚本或 shell 处理；Windows 使用 `;`，Linux/macOS 使用 `:`。
+
+## 本地观测面板
+
+配置 `panel.listen` 后，浏览器打开对应地址即可查看本进程的传输模式、映射/权限、
+会话、端口绑定、累计流量与告警信号。面板只读，数据来自进程内公开快照：连接状态经各自
+EventLoop 投递采集，HTTP/SSE 线程不直接读取数据面字段。
+
+| 路由 | 内容 |
+| --- | --- |
+| `/`、`/app.js`、`/style.css` | classpath 内的离线单页，无外网依赖 |
+| `/api/health` | `status`、`role`、`uptimeMillis` |
+| `/api/snapshot` | 完整 JSON 快照（schema 见 [panel.md](specs/panel.md)） |
+| `/api/events` | SSE；`hello` 后按 `refreshMillis` 推送快照 |
+
+默认监听 `127.0.0.1:9090`，只接受 GET。监听非回环地址时必须配置 `tokenFile`，否则
+启动失败；配置后用 `http://host:port/?token=<token>` 打开。快照不含凭据、token、
+私钥或证书路径。客户端与服务端同机运行时请为两者配置不同端口。
+
+## 本地客户端 / 服务端启动面板（Launcher）
+
+不想手写 `client.yml` / `server.yml` 时，可先启动本地配置面板，在浏览器里填写配置并一键启动对应进程。
+
+客户端启动器：
+
+```powershell
+powershell -File scripts/launcher.ps1
+# 或指定面板配置
+powershell -File scripts/launcher.ps1 config/launcher.example.yml
+```
+
+默认监听 `http://127.0.0.1:9090/`，工作目录 `./runtime/launcher`（可用 launcher 配置的
+`listen`、`tokenFile`、`workDir` 修改；相对路径以配置文件所在目录为基准，非回环监听必须配置
+`tokenFile`）。页面按 `Settings.Client` 列出全部客户端配置项并预填默认值：
+
+- `transport`；`server.endpoint / trustedPublicKeyFile / clientId / credentialFile / connections`；
+- `mappings[]`：`id / protocol / remotePort / localAddress`（至少 1 条）；
+- `filters.log`；`limits` 全部字段；`panel.listen / tokenFile / refreshMillis`。
+
+每项都有“必填/可选/启用时必填/非回环监听时必填”标记与范围提示；公钥、客户端凭据和面板令牌
+可通过“导入文件”按钮读入并保存到工作目录。保存或启动前服务端会按 `Settings.Client` 再次校验，
+通过后在工作目录生成 `client.yml` 并启动 `Main client client.yml` 子进程。
+
+服务端启动器（`Main launcher-server [launcher.yml]`）：
+
+```powershell
+powershell -File scripts/server-launcher.ps1
+# 或指定面板配置
+powershell -File scripts/server-launcher.ps1 config/launcher-server.example.yml
+```
+
+默认监听 `http://127.0.0.1:9092/`，工作目录 `./runtime/server-launcher`。页面按
+`Settings.Server` 列出 `transport`、`listen / bindAddress / identityFile`、`clients[]`
+（`clientId`、凭据文件、授权协议、端口/范围）、`limits.*`、`filters.log`、`panel.*`，
+支持导入 PKCS#12 身份文件、客户端凭据和面板令牌；校验通过后生成工作目录下的 `server.yml` 并启动
+`Main server server.yml` 子进程。两个启动器共用同一套页面、令牌/Cookie 鉴权与 `/api/*` 接口，
+均提供保存校验、一键启动、停止、实时日志和内置 Observatory 面板入口。
+
+客户端与服务端仍需保持 `transport`、`maxDatagram`、`clientId`/凭据、授权端口以及
+`sessionsPerClient` 与 `connections` 一致；服务端启动器中的客户端授权可直接按客户端启动器填写。
 
 ## 首版边界
 

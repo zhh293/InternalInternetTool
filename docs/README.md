@@ -5,6 +5,7 @@
 | 项目概览、构建、配置与三条实现线 | [项目README](../README.md) |
 | QUIC/TCP v2 设计与需求原文 | [QUIC 端口隧道重构设计](QUIC端口隧道重构设计.md) |
 | v2 构建、配置、传输和首版边界 | [quic-port-tunnel-v2 README](../quic-port-tunnel-v2/README.md) |
+| v2 本地观测面板（HTTP/SSE、快照、安全） | [面板规格](../quic-port-tunnel-v2/specs/panel.md) |
 | v2 测试与性能验收 | [v2 验收记录](../quic-port-tunnel-v2/evidence/verification.md) |
 | 首个独立 QUIC 实现 | [quic-port-tunnel README](../quic-port-tunnel/README.md) |
 | 公网下载、初始化、启动与Release流程 | [快速启动与发布](快速启动与发布.md) |

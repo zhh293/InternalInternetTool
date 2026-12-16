@@ -26,3 +26,8 @@ limits:
   maxDatagram: 1350
   udpAssociationPackets: 8
   udpSessionPackets: 128
+# 只读观测面板；与服务端同机时使用不同端口
+panel:
+  listen: 127.0.0.1:9091
+  # tokenFile: ./panel.token
+  refreshMillis: 1000

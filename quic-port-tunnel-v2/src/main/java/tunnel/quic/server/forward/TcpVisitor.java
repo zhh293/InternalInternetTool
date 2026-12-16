@@ -209,6 +209,8 @@ public final class TcpVisitor implements ServerFlow {
                 finish("read_batch_limit", true);
                 return;
             }
+            session.metrics().addTotal("total.bytes", size);
+            session.metrics().addTotal("total.tcp.bytes", size);
             pending += size;
             destination.write(bytes.retain()).addListener(done -> {
                 pending -= size;

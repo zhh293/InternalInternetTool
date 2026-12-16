@@ -40,6 +40,39 @@ public final class Settings {
     private Settings() {
     }
 
+    /** 只读观测面板配置；`panel:` 段缺省表示不启动。R10 */
+    public static final class Panel {
+        public final InetSocketAddress listen;
+        public final String token;
+        public final int refreshMillis;
+
+        public Panel(InetSocketAddress listen, String token, int refreshMillis) {
+            if (listen == null) throw new IllegalArgumentException("invalid panel listen");
+            if (refreshMillis < 250 || refreshMillis > 60000) {
+                throw new IllegalArgumentException("invalid panel refreshMillis");
+            }
+            if (token != null && (token.isEmpty() || token.length() > 4096)) {
+                throw new IllegalArgumentException("invalid panel token");
+            }
+            if (!listen.getAddress().isLoopbackAddress() && token == null) {
+                throw new IllegalArgumentException("panel tokenFile is required for non-loopback listen");
+            }
+            this.listen = listen;
+            this.token = token;
+            this.refreshMillis = refreshMillis;
+        }
+
+        static Panel parse(Path file, Map<String, Object> root) throws IOException {
+            if (!root.containsKey("panel")) return null;
+            Map<String, Object> cfg = section(root.get("panel"));
+            Object listenValue = cfg.getOrDefault("listen", "127.0.0.1:9090");
+            if (!(listenValue instanceof String)) throw new IllegalArgumentException("invalid panel listen");
+            InetSocketAddress listen = address((String) listenValue);
+            String token = cfg.containsKey("tokenFile") ? credential(path(file, cfg, "tokenFile")) : null;
+            return new Panel(listen, token, integer(cfg, "refreshMillis", 1000, 250, 60000));
+        }
+    }
+
     public static final class Limits {
         public final int mappings;
         public final int tcp;
@@ -136,12 +169,14 @@ public final class Settings {
         public final Transport transport;
         public final Map<String, Mapping> mappings;
         public final Limits limits;
+        public final Panel panel;
 
         public Client(Path file) throws IOException {
             Map<String, Object> root = read(file);
             Map<String, Object> server = section(root.get("server"));
             limits = new Limits(root);
             transport = Transport.parse(root.get("transport"));
+            panel = Panel.parse(file, root);
             endpoint = address(string(server, "endpoint"));
             publicKey = path(file, server, "trustedPublicKeyFile");
             id = string(server, "clientId");
@@ -171,6 +206,7 @@ public final class Settings {
         public final String credential;
         private final Set<String> protocols;
         private final List<int[]> ranges;
+        private final List<String> portRanges;
 
         Permission(Path file, Map<String, Object> rule) throws IOException {
             credential = credential(path(file, rule, "credentialFile"));
@@ -182,6 +218,7 @@ public final class Settings {
                 protocols.add((String) value);
             }
             ranges = new ArrayList<>();
+            portRanges = new ArrayList<>();
             for (Object value : list(rule, "ports")) {
                 String[] ends = String.valueOf(value).split("-", -1);
                 if (ends.length > 2) throw new IllegalArgumentException("invalid permitted port range");
@@ -191,7 +228,19 @@ public final class Settings {
                     throw new IllegalArgumentException("invalid permitted port range");
                 }
                 ranges.add(new int[]{start, end});
+                portRanges.add(ends.length == 1 ? String.valueOf(start) : start + "-" + end);
             }
+        }
+
+        /** 面板展示用；只暴露协议与端口段，不暴露凭据。R10 */
+        public List<String> protocols() {
+            List<String> names = new ArrayList<>(protocols);
+            Collections.sort(names);
+            return List.copyOf(names);
+        }
+
+        public List<String> ports() {
+            return List.copyOf(portRanges);
         }
 
         public boolean allows(MappingSpec mapping) {
@@ -210,11 +259,13 @@ public final class Settings {
         public final Transport transport;
         public final Limits limits;
         public final Map<String, Permission> permissions;
+        public final Panel panel;
 
         public Server(Path file) throws IOException {
             Map<String, Object> root = read(file);
             limits = new Limits(root);
             transport = Transport.parse(root.get("transport"));
+            panel = Panel.parse(file, root);
             endpoint = address(string(root, "listen"));
             bindAddress = InetAddress.getByName(string(root, "bindAddress"));
             identity = path(file, root, "identityFile");

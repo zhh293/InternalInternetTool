@@ -24,3 +24,8 @@ limits:
   maxDatagram: 1350
   datagram: true
   datagramQueue: 32
+# 只读观测面板；整段缺省时不监听。非回环地址必须配置 tokenFile
+panel:
+  listen: 127.0.0.1:9090
+  # tokenFile: ./panel.token
+  refreshMillis: 1000

@@ -12,6 +12,7 @@ import socketserver
 import subprocess
 import tempfile
 import time
+import panel
 import pressure
 from udp_pressure import Link, run_udp_pressure
 
@@ -41,6 +42,17 @@ class Echo(socketserver.BaseRequestHandler):
         self.request.sendall(b"welcome")
         message = read_all(self.request)
         self.request.sendall(hashlib.sha256(message).digest())
+
+
+class OriginServer(socketserver.ThreadingTCPServer):
+    """Backlog is applied during __init__/listen, so it must be a class attribute."""
+    daemon_threads = True
+    request_queue_size = 128
+
+
+class OriginHttpServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128
 
 
 class Web(http.server.BaseHTTPRequestHandler):
@@ -232,6 +244,59 @@ limits:
 """
     (run / "server.yml").write_text(server, encoding="ascii")
     (run / "client.yml").write_text(client, encoding="ascii")
+
+
+def enable_panel(run, server_panel, client_panel, token):
+    (run / "panel.token").write_text(token, encoding="ascii")
+    for name, listen in (("server.yml", server_panel), ("client.yml", client_panel)):
+        path = run / name
+        text = path.read_text(encoding="ascii")
+        path.write_text(text + f"panel:\n  listen: {HOST}:{listen}\n"
+                              "  tokenFile: panel.token\n  refreshMillis: 250\n",
+                        encoding="ascii")
+
+
+def panel_run(run, local_tcp, local_udp):
+    group = run / "panel"
+    group.mkdir()
+    for name in ("identity.p12", "public.pem"):
+        shutil.copyfile(run / name, group / name)
+    public = dual_port(local_tcp, local_udp)
+    tunnel = quic_port(public)
+    write_config(group, tunnel, public, public, local_tcp, local_udp)
+    server_panel = tcp_port(public)
+    client_panel = tcp_port(public, server_panel)
+    token = secrets.token_hex(16)
+    enable_panel(group, server_panel, client_panel, token)
+    secret = (group / "auth.token").read_text(encoding="ascii").strip()
+    server_log, client_log = group / "server.log", group / "client.log"
+    with process("server", group / "server.yml", server_log):
+        await_log(server_log, "server=LISTENING")
+        await_log(server_log, f"panel=LISTENING role=server listen={HOST}:{server_panel}")
+        with process("client", group / "client.yml", client_log):
+            await_log(client_log, "client=office state=READY session=")
+            await_log(client_log, f"panel=LISTENING role=client listen={HOST}:{client_panel}")
+            panel.verify(server_panel, client_panel, token, TRANSPORT, public, public, secret,
+                         endpoint_port=tunnel, save=True)
+            traffic, _ = panel.soak(server_panel, client_panel, token, 10,
+                                    lambda: tcp_call(public, b"panel-soak"))
+            assert traffic >= 10, traffic
+            print("PASS panel 20 pollers + 2 SSE clients under live forwarding for 10 s", flush=True)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if listener_released(server_panel) and listener_released(client_panel):
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("panel ports were not released")
+    print("PASS panel shutdown releases both HTTP ports", flush=True)
+
+
+def listener_released(number):
+    """A refused connection proves the listener is gone; TIME_WAIT does not mask it."""
+    with socket.socket() as probe:
+        probe.settimeout(0.5)
+        return probe.connect_ex((HOST, number)) != 0
 
 
 def port_is_free(number):
@@ -509,12 +574,12 @@ def main():
     run = Path(tempfile.mkdtemp(prefix="e2e-", dir=TMP))
     print(f"Artifacts: {run}", flush=True)
     setup_identity(run)
-    with socketserver.ThreadingTCPServer((HOST, 0), Echo) as tcp_origin, \
+    with OriginServer((HOST, 0), Echo) as tcp_origin, \
          socketserver.ThreadingUDPServer((HOST, 0), UdpEcho) as udp_origin, \
          pressure.Fixture() as pressure_origin, \
-         http.server.ThreadingHTTPServer((HOST, 0), Web) as http_origin, \
+         OriginHttpServer((HOST, 0), Web) as http_origin, \
          concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        tcp_origin.daemon_threads = udp_origin.daemon_threads = True
+        udp_origin.daemon_threads = True
         pool.submit(tcp_origin.serve_forever)
         pool.submit(udp_origin.serve_forever)
         pool.submit(pressure_origin.serve_forever)
@@ -569,6 +634,7 @@ def main():
             multi_connection(run, tcp_origin.server_address[1], udp_origin.server_address[1])
             multi_server_parallel(run, tcp_origin.server_address[1], udp_origin.server_address[1])
             multi_owner_exit(run, tcp_origin.server_address[1], udp_origin.server_address[1])
+            panel_run(run, tcp_origin.server_address[1], udp_origin.server_address[1])
             stress_port = dual_port(pressure_origin.server_address[1], udp_origin.server_address[1])
             quic_stress = quic_port(stress_port)
             stress = run / "pressure"

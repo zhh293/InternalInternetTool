@@ -2,12 +2,12 @@
 
 ## 1. 范围与环境
 
-- 设计来源：`../docs/QUIC端口隧道重构设计.md` 正文 §1–§9；线协议编号见 [specs/wire.md](../specs/wire.md)。
-- 实现目录：`quic-port-tunnel-v2/`，独立于旧实现，按 [specs/tasks.md](../specs/tasks.md) T01–T09 实现。
+- 设计来源：`../docs/QUIC端口隧道重构设计.md` 正文 §1–§9；线协议编号见 [specs/wire.md](../specs/wire.md)，本地观测面板见 [specs/panel.md](../specs/panel.md)。
+- 实现目录：`quic-port-tunnel-v2/`，独立于旧实现，按 [specs/tasks.md](../specs/tasks.md) T01–T10 实现。
 - 环境：Windows 11 x64，20 个逻辑 CPU，JDK 11.0.24，Netty 4.2.18.Final（17 个 JAR，SHA-256 由 `scripts/prepare.ps1` 校验），Python 3.11，OpenSSL。
 - 远端：腾讯云 Ubuntu，Linux 6.8，2 vCPU，3723 MiB 内存，OpenJDK 17.0.21.1，Python 3.12.3，OpenSSL 3.0.13；测试期间同机生产服务保持运行。
-- 测试命令：`powershell -File scripts/test.ps1`（依赖校验 → 单元测试 → 独立进程 e2e）；远端用同一份 `build/classes`、`lib` 和脚本执行单元测试与 e2e。
-- 完整输出见 [test-results.txt](test-results.txt)（Windows，1 项单元 + 23 项 e2e 通过、1 项 `SO_REUSEPORT` SKIP）和 [remote-test-results.txt](remote-test-results.txt)（远端 Linux，24 项 e2e 全部通过），压力内存原始数据见 [pressure-memory.json](pressure-memory.json)，基准原始样本见 [loopback-benchmark.json](loopback-benchmark.json)；多连接对照见 [multi-connection-benchmark.json](multi-connection-benchmark.json)；远端新旧全量对比见 [remote-comparison.md](remote-comparison.md)，原始数据见 [remote-loopback-benchmark.json](remote-loopback-benchmark.json)、[remote-multi-connection-benchmark.json](remote-multi-connection-benchmark.json)、[remote-c32-benchmark.json](remote-c32-benchmark.json)；吞吐归因采样见 [remote-cpu-profile.json](remote-cpu-profile.json)、[remote-cpu-profile-long.json](remote-cpu-profile-long.json)、[remote-warm-benchmark.json](remote-warm-benchmark.json)，火焰图见 [flame/server.svg](flame/server.svg)、[flame/client.svg](flame/client.svg)；调优复测见 [remote-tuned-baseline-legacy.json](remote-tuned-baseline-legacy.json)、[remote-tuned-1350-c16.json](remote-tuned-1350-c16.json)、[remote-tuned-1350-c64.json](remote-tuned-1350-c64.json)、[remote-tuned-1452-c64.json](remote-tuned-1452-c64.json)、[remote-tuned-8192-c64.json](remote-tuned-8192-c64.json)、[remote-tuned-16384-c64.json](remote-tuned-16384-c64.json)；WAN MTU/netem 对照见 [wan-comparison.md](wan-comparison.md)、[wan-summary.json](wan-summary.json) 和 [wan/](wan/) 原始 JSON。
+- 测试命令：`powershell -File scripts/test.ps1`（依赖校验 → 单元测试 → PanelTest → 独立进程 e2e）；远端用同一份 `build/classes`、`lib` 和脚本执行单元测试与 e2e。
+- 完整输出见 [test-results.txt](test-results.txt)（Windows，1 项单元 + 1 项面板单测 + 26 项 e2e 通过、1 项 `SO_REUSEPORT` SKIP）和 [remote-test-results.txt](remote-test-results.txt)（远端 Linux 历史验收，T10 前 24 项 e2e 全部通过；面板在 Windows 上完成 QUIC 与 TCP/TLS 两种传输验证），压力内存原始数据见 [pressure-memory.json](pressure-memory.json)，基准原始样本见 [loopback-benchmark.json](loopback-benchmark.json)；多连接对照见 [multi-connection-benchmark.json](multi-connection-benchmark.json)；面板快照样本见 [panel-client-sample.json](panel-client-sample.json)、[panel-server-sample.json](panel-server-sample.json)；远端新旧全量对比见 [remote-comparison.md](remote-comparison.md)，原始数据见 [remote-loopback-benchmark.json](remote-loopback-benchmark.json)、[remote-multi-connection-benchmark.json](remote-multi-connection-benchmark.json)、[remote-c32-benchmark.json](remote-c32-benchmark.json)；吞吐归因采样见 [remote-cpu-profile.json](remote-cpu-profile.json)、[remote-cpu-profile-long.json](remote-cpu-profile-long.json)、[remote-warm-benchmark.json](remote-warm-benchmark.json)，火焰图见 [flame/server.svg](flame/server.svg)、[flame/client.svg](flame/client.svg)；调优复测见 [remote-tuned-baseline-legacy.json](remote-tuned-baseline-legacy.json)、[remote-tuned-1350-c16.json](remote-tuned-1350-c16.json)、[remote-tuned-1350-c64.json](remote-tuned-1350-c64.json)、[remote-tuned-1452-c64.json](remote-tuned-1452-c64.json)、[remote-tuned-8192-c64.json](remote-tuned-8192-c64.json)、[remote-tuned-16384-c64.json](remote-tuned-16384-c64.json)；WAN MTU/netem 对照见 [wan-comparison.md](wan-comparison.md)、[wan-summary.json](wan-summary.json) 和 [wan/](wan/) 原始 JSON。
 
 ## 2. 任务验收矩阵
 
@@ -22,11 +22,13 @@
 | T07 生命周期 | 通过 | 服务端强杀后客户端 `BACKOFF` 并重新认证、重占端口；QUIC 链路中断触发 `heartbeat_timeout` 后新会话可转发；错误配置进入 `FAILED` 不留监听；`LifecycleTest` 在活动 TCP 流上停止客户端，排空后端口释放，后继会话重占端口并转发，服务端 `bindings=0`、`active.tcp=0` |
 | T08 观测与基准 | 通过 | 指标覆盖会话、绑定、活动/建连数、关闭原因、TCP 在途、暂停、UDP 丢包和重连；新旧版本同载荷、同并发、同回环条件完成对照 |
 | T09 多连接并行 | 通过 | `connections=4` 时启动 4 条连接并落在 4 个不同 EventLoop 线程；服务端 4 个会话共享同一 `bindings=1` 的 TCP/UDP 端口组，8 个并发访客按 24/24/24/24 分布到 4 个会话；端口组创建者进程退出后，剩余会话继续服务新的 TCP/UDP 访客，最后一名成员退出后 `bindings=0`、`sessions=0`；默认 `connections=1` 时全部旧用例与重复登录 SESSION_BUSY 回归通过。Windows 与远端 Linux 各 23 项 PASS |
+| T10 本地观测面板 | 通过 | `PanelTest` 覆盖配置默认值/校验、`LongAdder` 累计计数、401/404/405/304/gzip/SSE、Cookie 认证与脱敏；e2e 同时启动真实服务端与客户端面板，校验健康、快照字段、映射/权限/绑定、`ETag`、`Content-Encoding`、`Cache-Control: no-store`，确认快照不含 token、`auth.token`、`identity.p12`、`public.pem`；20 个并发轮询 + 2 个 SSE 客户端在持续 TCP 转发的 10 s 内无失败；进程退出后两个 HTTP 监听端口被释放。`PanelTest` 同时覆盖客户端/服务端本地启动器：服务端草稿字段/默认值/校验、PKCS#12 身份/凭据导入、`server.yml` 生成与 `Settings.Server` 解析、`/api/health` 的 `role=server-launcher`，以及真实子进程启动到 `LISTENING` 后停止。QUIC 与 TCP/TLS 两种传输均 PASS，样本见 [panel-client-sample.json](panel-client-sample.json)、[panel-server-sample.json](panel-server-sample.json) |
 
 ## 3. 测试输出摘要
 
 ```text
 PASS codec fixtures, framing, malformed input, raw handoff, DATAGRAM header, SPI, multi-connection settings and session limits
+PASS panel config, LongAdder totals, HTTP status codes, ETag/304, gzip, SSE and redaction
 PASS wrong TLS public key and credentials leave the port closed
 PASS OS bind failure rolls back earlier TCP listener
 PASS forbidden port and missing DATAGRAM capability reject the entire batch
@@ -42,6 +44,9 @@ PASS four QUIC links share one TCP/UDP binding, 4 sessions served visitors
 PASS last link exit releases the shared binding and all sessions
 PASS remaining links serve TCP and UDP after the port-group creator exits
 PASS creator-exit cleanup leaves no binding or session
+PASS panel HTTP/SSE, snapshot schema and redaction (quic)
+PASS panel 20 pollers + 2 SSE clients under live forwarding for 10 s
+PASS panel shutdown releases both HTTP ports
 PASS upload backpressure at both stages, reverse traffic, isolated flow and 41943040 byte digest
 PASS download backpressure at both stages, isolated flow and 41943040 byte digest
 PASS TCP reservations and active flows returned to zero

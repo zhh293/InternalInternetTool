@@ -29,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
@@ -54,6 +55,7 @@ public final class ServerSession {
     private Settings.Permission permission;
     private boolean rejected;
     private boolean registeredOrPending;
+    private volatile boolean ready;
     private volatile boolean closed;
     private volatile boolean draining;
     private int tcp;
@@ -210,6 +212,7 @@ public final class ServerSession {
         if (failure == null) {
             runtime.cancel(deadline);
             deadline = null;
+            ready = true;
             send(ControlMessage.registerOk(seq, mappings));
             System.out.println("session=" + sessionId + " state=READY bindings=" + mappings.size());
             for (MappingSpec mapping : mappings) {
@@ -351,6 +354,8 @@ public final class ServerSession {
         association.udpBytes += bytes;
         metrics.add("udp.packets", 1);
         metrics.add("udp.bytes", bytes);
+        metrics.addTotal("total.bytes", bytes);
+        metrics.addTotal("total.udp.bytes", bytes);
         metrics.max("udp.peak.bytes", udpBytes);
         return true;
     }
@@ -469,5 +474,66 @@ public final class ServerSession {
 
     public boolean draining() {
         return draining;
+    }
+
+    /** 面板快照：不可变值对象；由 {@link #snapshot()} 在连接 EventLoop 上构造。R10 */
+    public static final class Snapshot {
+        public final String sessionId;
+        public final String clientId;
+        public final String state;
+        public final String eventLoop;
+        public final boolean draining;
+        public final int datagramLimit;
+        public final int activeTcp;
+        public final int activeUdp;
+        public final int opening;
+        public final int flows;
+        public final int tcpBytes;
+        public final int udpPackets;
+        public final int udpBytes;
+
+        Snapshot(String sessionId, String clientId, String state, String eventLoop, boolean draining,
+                 int datagramLimit, int activeTcp, int activeUdp, int opening, int flows,
+                 int tcpBytes, int udpPackets, int udpBytes) {
+            this.sessionId = sessionId;
+            this.clientId = clientId;
+            this.state = state;
+            this.eventLoop = eventLoop;
+            this.draining = draining;
+            this.datagramLimit = datagramLimit;
+            this.activeTcp = activeTcp;
+            this.activeUdp = activeUdp;
+            this.opening = opening;
+            this.flows = flows;
+            this.tcpBytes = tcpBytes;
+            this.udpPackets = udpPackets;
+            this.udpBytes = udpBytes;
+        }
+
+        /** 采集超时或 EventLoop 已终止时的降级值。R10 */
+        public static Snapshot unknown() {
+            return new Snapshot(null, null, "UNKNOWN", "unavailable", false,
+                    0, 0, 0, 0, 0, 0, 0, 0);
+        }
+    }
+
+    /** 把读取投递回连接 EventLoop；关闭后线程池已终止时返回 CLOSED。R10 */
+    public CompletionStage<Snapshot> snapshot() {
+        CompletableFuture<Snapshot> result = new CompletableFuture<>();
+        try {
+            connection.eventLoop().execute(() -> result.complete(snapshotNow()));
+        } catch (RejectedExecutionException error) {
+            result.complete(snapshotNow());
+        }
+        return result;
+    }
+
+    private synchronized Snapshot snapshotNow() {
+        String state = closed ? "CLOSED"
+                : draining ? "DRAINING"
+                : ready ? "READY"
+                : sessionId == null ? "AUTHENTICATING" : "REGISTERING";
+        return new Snapshot(sessionId, clientId, state, connection.eventLoop().toString(), draining,
+                datagramLimit(), tcp, udp, opening, flows.size(), tcpBytes, udpPackets, udpBytes);
     }
 }

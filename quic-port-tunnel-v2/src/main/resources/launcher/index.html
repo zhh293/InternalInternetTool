@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Port Tunnel · Client Launcher</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body data-mode="boot">
+<div class="atmosphere" aria-hidden="true"></div>
+
+<header class="topbar">
+  <a class="brand" href="/" aria-label="Port Tunnel Client Launcher">
+    <span class="mark" aria-hidden="true">
+      <svg viewBox="0 0 48 48" fill="none">
+        <path d="M24 3 43 14v20L24 45 5 34V14Z" stroke="currentColor" stroke-opacity=".38" stroke-width="1.2"/>
+        <path d="M16 33V19.5L24 15l8 4.5V33" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        <circle cx="24" cy="27" r="3" fill="currentColor"/>
+      </svg>
+    </span>
+    <span class="brand-text">
+      <span class="brand-kicker">PORT TUNNEL</span>
+      <span class="brand-title" id="brand-title">Client Launcher</span>
+    </span>
+  </a>
+  <div class="top-meta">
+    <span class="chip" id="role-chip">LOCAL LAUNCHER</span>
+    <span class="chip chip-ghost" id="transport-chip">QUIC</span>
+    <span class="live" id="live-pill"><span class="live-dot"></span><span id="live-text">LOADING</span></span>
+  </div>
+</header>
+
+<div class="ribbon" role="status" aria-live="polite">
+  <span class="ribbon-label" id="ribbon-label">CLIENT</span>
+  <span class="ribbon-main" id="ribbon-main">正在加载客户端配置表单…</span>
+  <span class="ribbon-meta" id="ribbon-meta"></span>
+</div>
+
+<main class="launcher-grid">
+  <form id="config-form" class="config-column" novalidate autocomplete="off">
+    <div id="form-errors" class="form-errors" hidden></div>
+    <div id="sections"></div>
+    <p class="form-foot" id="form-foot">字段说明、默认值与范围来自客户端配置解析器；带 <b>必填</b> 标记的项不能为空。配置文件写入工作目录的 <code>client.yml</code>，凭据内容不会回显到页面。</p>
+  </form>
+
+  <aside class="side-column">
+    <article class="card run-card">
+      <header class="card-head">
+        <div>
+          <p class="card-kicker">CONTROL</p>
+          <h2 id="run-title">本地客户端</h2>
+        </div>
+        <span class="state-pill" id="run-pill"><i></i><span>—</span></span>
+      </header>
+      <div class="run-actions">
+        <button class="btn btn-primary" id="start-btn" type="button">一键启动客户端</button>
+        <div class="run-actions-sub">
+          <button class="btn btn-secondary" id="save-btn" type="button">保存并校验</button>
+          <button class="btn btn-danger" id="stop-btn" type="button" disabled>停止客户端</button>
+        </div>
+      </div>
+      <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+      <dl class="kv" id="run-detail">
+        <div><dt>进程 PID</dt><dd id="status-pid">—</dd></div>
+        <div><dt><span id="status-state-label">客户端状态</span></dt><dd id="status-state">—</dd></div>
+        <div><dt>退出码</dt><dd id="status-exit">—</dd></div>
+        <div><dt>工作目录</dt><dd id="status-workdir" class="mono wrap">—</dd></div>
+        <div><dt>配置文件</dt><dd id="status-config" class="mono wrap">—</dd></div>
+      </dl>
+      <p class="panel-link-wrap" id="panel-link-wrap" hidden>
+        <a class="panel-link" id="panel-link" href="#" target="_blank" rel="noopener">打开客户端观测面板 ↗</a>
+      </p>
+    </article>
+
+    <article class="card log-card">
+      <header class="card-head">
+        <div>
+          <p class="card-kicker">STDOUT / STDERR</p>
+          <h2 id="logs-title">客户端日志</h2>
+        </div>
+        <span class="count-chip" id="logs-count">0</span>
+      </header>
+      <pre class="logs" id="logs" tabindex="0" aria-label="客户端运行日志">暂无日志</pre>
+    </article>
+
+    <article class="card tip-card">
+      <header class="card-head">
+        <div>
+          <p class="card-kicker">CHECKLIST</p>
+          <h2>启动前确认</h2>
+        </div>
+      </header>
+      <ul class="tips" id="tips-list">
+        <li>服务端部署参数需与这里一致：<code>transport</code>、<code>maxDatagram</code>、<code>clientId</code> 与凭据、授权端口，以及 <code>sessionsPerClient</code> 与 <code>connections</code>。</li>
+        <li>公钥文件来自服务端 <code>public-key identity.p12 server-public.pem</code>。</li>
+        <li>服务端凭据文件内容须与客户端凭据文件一致。</li>
+        <li>客户端观测面板默认监听 <code>127.0.0.1:9091</code>，启动后可从左侧按钮打开。</li>
+      </ul>
+    </article>
+  </aside>
+</main>
+
+<footer class="footer">
+  <span id="footer-brand">PORT TUNNEL · CLIENT LAUNCHER</span>
+  <span id="footer-right">—</span>
+</footer>
+
+<script src="/app.js" defer></script>
+</body>
+</html>

@@ -239,4 +239,37 @@ public final class PortBinding {
     public void remove(UdpAssociation association) {
         udpVisitors.remove(association.visitor(), association);
     }
+
+    /** 面板快照：只读计数，构造时不阻塞数据面。R10 */
+    public static final class Snapshot {
+        public final String key;
+        public final String mappingId;
+        public final String protocol;
+        public final int port;
+        public final String clientId;
+        public final boolean published;
+        public final boolean closing;
+        public final int members;
+        public final int visitors;
+        public final int udpVisitors;
+
+        Snapshot(String key, String mappingId, String protocol, int port, String clientId,
+                 boolean published, boolean closing, int members, int visitors, int udpVisitors) {
+            this.key = key;
+            this.mappingId = mappingId;
+            this.protocol = protocol;
+            this.port = port;
+            this.clientId = clientId;
+            this.published = published;
+            this.closing = closing;
+            this.members = members;
+            this.visitors = visitors;
+            this.udpVisitors = udpVisitors;
+        }
+    }
+
+    public Snapshot snapshot() {
+        return new Snapshot(key, spec.id, spec.protocol, spec.remotePort, clientId,
+                published, closing, members.size(), visitors.size(), udpVisitors.size());
+    }
 }

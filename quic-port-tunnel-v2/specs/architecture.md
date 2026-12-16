@@ -15,6 +15,7 @@
 | `server.binding` | `BindingRegistry`、`PortBinding` | 授权、占用并监听端口，维护监听器到会话的路由 |
 | `server.forward` | `ServerFlow`、`TcpVisitor`、`UdpAssociation` | 访客通道、流绑定、回写和流级清理 |
 | `bootstrap` | `Main`、`Settings`、`Runtime` | 读取配置，装配 SPI、EventLoop、业务线程池和共享时间轮 |
+| `panel` | `PanelServer`、`PanelSource`、`ClientPanelSource`、`ServerPanelSource`、`PanelPublisher` | 只读 HTTP/SSE 面板；按 EventLoop 投递采集快照，缓存并脱敏 |
 
 ## 2. 并发与所有权
 
@@ -24,6 +25,7 @@
 - 业务线程池任务返回目标 EventLoop 后才能安装结果。客户端每次重连创建新一代连接对象；所有异步回调携带代次和对象引用，安装前校验二者仍是当前值，否则关闭迟到创建的资源。
 - 服务端异步 bind / createStream 返回后校验会话未关闭、绑定仍被该会话持有；端口预留使用条件删除。`BindingRegistry` 的组加入/退出和预留表用同步保护，因为不同连接的 REGISTER 可能并行进入业务线程池。
 - 原始载荷在通道上直接转发，不逐包切业务线程池。`Metrics` 可被多个客户端 EventLoop 更新，读写加同步。
+- 面板与隧道数据面隔离：`PanelServer` 使用 JDK `HttpServer` 的独立 daemon 线程池，`PanelPublisher` 单线程定时采样。快照读取通过 `EventLoop.execute` 投递到每条连接的所有者线程，等待上限 1 s；未就绪的连接以 `unknown` 降级。HTTP/SSE 线程不直接读写会话、绑定或预算字段，也不阻塞 EventLoop。最新快照字节与版本号由发布器持有，轮询与 SSE 共享缓存，同一时刻最多一个采样在途。
 
 ## 3. 客户端对象关系
 

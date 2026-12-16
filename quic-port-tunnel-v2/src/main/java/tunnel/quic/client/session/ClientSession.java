@@ -372,6 +372,72 @@ public final class ClientSession {
         return metrics;
     }
 
+    /** 面板快照：不可变值对象；由 {@link #snapshot()} 在连接 EventLoop 上构造。R10 */
+    public static final class Snapshot {
+        public final int link;
+        public final State state;
+        public final String sessionId;
+        public final long generation;
+        public final int attempts;
+        public final boolean draining;
+        public final int datagramLimit;
+        public final String eventLoop;
+        public final int activeTcp;
+        public final int activeUdp;
+        public final int opening;
+        public final int muxes;
+        public final int tcpBytes;
+        public final int udpPackets;
+        public final int udpBytes;
+
+        Snapshot(int link, State state, String sessionId, long generation, int attempts,
+                 boolean draining, int datagramLimit, String eventLoop, int activeTcp, int activeUdp,
+                 int opening, int muxes, int tcpBytes, int udpPackets, int udpBytes) {
+            this.link = link;
+            this.state = state;
+            this.sessionId = sessionId;
+            this.generation = generation;
+            this.attempts = attempts;
+            this.draining = draining;
+            this.datagramLimit = datagramLimit;
+            this.eventLoop = eventLoop;
+            this.activeTcp = activeTcp;
+            this.activeUdp = activeUdp;
+            this.opening = opening;
+            this.muxes = muxes;
+            this.tcpBytes = tcpBytes;
+            this.udpPackets = udpPackets;
+            this.udpBytes = udpBytes;
+        }
+
+        public static Snapshot unknown(int link) {
+            return new Snapshot(link, State.FAILED, null, 0, 0, false, 0, "unavailable",
+                    0, 0, 0, 0, 0, 0, 0);
+        }
+    }
+
+    /** 把读取投递回本连接 EventLoop，避免面板线程直接读取会话字段。R10 */
+    public CompletionStage<Snapshot> snapshot() {
+        CompletableFuture<Snapshot> result = new CompletableFuture<>();
+        try {
+            loop.execute(() -> {
+                MuxPool pool = muxPool;
+                result.complete(new Snapshot(link, state, sessionId, generation, attempts, draining,
+                        datagramLimit(), loop.toString(),
+                        pool == null ? 0 : pool.activeTcp(),
+                        pool == null ? 0 : pool.activeUdp(),
+                        pool == null ? 0 : pool.opening(),
+                        pool == null ? 0 : pool.size(),
+                        pool == null ? 0 : pool.tcpBytes(),
+                        pool == null ? 0 : pool.udpPackets(),
+                        pool == null ? 0 : pool.udpBytes()));
+            });
+        } catch (RejectedExecutionException error) {
+            result.complete(Snapshot.unknown(link));
+        }
+        return result;
+    }
+
     public Runtime runtime() {
         return runtime;
     }

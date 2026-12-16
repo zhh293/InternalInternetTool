@@ -122,6 +122,15 @@ public final class BindingRegistry {
         }
     }
 
+    /** 面板快照：按 key 排序的已预留/已发布绑定。R10 */
+    public synchronized List<PortBinding.Snapshot> snapshot() {
+        List<PortBinding.Snapshot> result = new ArrayList<>(reserved.size());
+        reserved.values().stream()
+                .sorted((left, right) -> left.key().compareTo(right.key()))
+                .forEach(binding -> result.add(binding.snapshot()));
+        return List.copyOf(result);
+    }
+
     private void rollback(ServerSession owner, List<PortBinding> created, List<PortBinding> joined) {
         for (PortBinding binding : joined) binding.leave(owner, false);
         for (PortBinding binding : created) binding.close(false);

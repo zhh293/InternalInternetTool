@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Port Tunnel · Observatory</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body data-role="client" data-mode="boot">
+<div class="atmosphere" aria-hidden="true"></div>
+
+<header class="topbar">
+  <a class="brand" href="/" aria-label="Port Tunnel Observatory">
+    <span class="mark" aria-hidden="true">
+      <svg viewBox="0 0 48 48" fill="none">
+        <path d="M24 3 43 14v20L24 45 5 34V14Z" stroke="currentColor" stroke-opacity=".38" stroke-width="1.2"/>
+        <path d="M16 33V19.5L24 15l8 4.5V33" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        <circle cx="24" cy="27" r="3" fill="currentColor"/>
+      </svg>
+    </span>
+    <span class="brand-text">
+      <span class="brand-kicker">PORT TUNNEL</span>
+      <span class="brand-title">Observatory</span>
+    </span>
+  </a>
+  <div class="top-meta">
+    <span class="chip" id="role-chip">CLIENT</span>
+    <span class="chip chip-ghost" id="transport-chip">QUIC</span>
+    <span class="live" id="live-pill"><span class="live-dot"></span><span id="live-text">CONNECTING</span></span>
+  </div>
+</header>
+
+<div class="ribbon" role="status" aria-live="polite">
+  <span class="ribbon-label">SESSION</span>
+  <span class="ribbon-main" id="ribbon-main">Waiting for the first snapshot…</span>
+  <span class="ribbon-meta" id="ribbon-meta"></span>
+</div>
+
+<main class="shell">
+  <section class="stats" aria-label="Summary">
+    <article class="stat" style="--i:0">
+      <p class="stat-label" id="stat1-label">LINKS READY</p>
+      <p class="stat-value" id="stat1-value">—</p>
+      <p class="stat-note" id="stat1-note">&nbsp;</p>
+    </article>
+    <article class="stat" style="--i:1">
+      <p class="stat-label">ACTIVE FLOWS</p>
+      <p class="stat-value" id="stat2-value">—</p>
+      <p class="stat-note" id="stat2-note">&nbsp;</p>
+    </article>
+    <article class="stat" style="--i:2">
+      <p class="stat-label">IN FLIGHT</p>
+      <p class="stat-value" id="stat3-value">—</p>
+      <p class="stat-note" id="stat3-note">&nbsp;</p>
+    </article>
+    <article class="stat" style="--i:3">
+      <p class="stat-label" id="stat4-label">RECONNECTS</p>
+      <p class="stat-value" id="stat4-value">—</p>
+      <p class="stat-note" id="stat4-note">&nbsp;</p>
+    </article>
+  </section>
+
+  <section class="grid">
+    <article class="card chart-card" style="--i:4">
+      <header class="card-head">
+        <div>
+          <p class="card-kicker">TELEMETRY</p>
+          <h2>Throughput</h2>
+        </div>
+        <div class="chart-tools">
+          <span class="chart-total" id="chart-total">0 B/s</span>
+          <button class="ghost-btn" id="table-toggle" type="button" aria-expanded="false">DATA</button>
+        </div>
+      </header>
+      <div class="legend">
+        <span class="legend-item"><i class="dot dot-tcp"></i>TCP <b id="legend-tcp">0 B/s</b></span>
+        <span class="legend-item"><i class="dot dot-udp"></i>UDP <b id="legend-udp">0 B/s</b></span>
+        <span class="legend-unit">per second · last 60 s</span>
+      </div>
+      <div class="plot-wrap" id="plot-wrap">
+        <canvas id="chart" tabindex="0" role="img"
+                aria-label="TCP and UDP throughput over the last 60 seconds"></canvas>
+        <div class="tooltip" id="chart-tooltip" hidden></div>
+      </div>
+      <div class="chart-table-wrap" id="chart-table-wrap" hidden>
+        <table class="chart-table">
+          <thead><tr><th>Time</th><th>TCP</th><th>UDP</th><th>Total</th></tr></thead>
+          <tbody id="chart-table-body"></tbody>
+        </table>
+      </div>
+    </article>
+
+    <article class="card health-card" style="--i:5">
+      <header class="card-head">
+        <div>
+          <p class="card-kicker" id="health-kicker">ENDPOINT</p>
+          <h2 id="health-title">Tunnel</h2>
+        </div>
+        <span class="state-pill" id="health-state"><i></i><span>—</span></span>
+      </header>
+      <p class="endpoint" id="health-endpoint">—</p>
+      <dl class="kv">
+        <div><dt>Transport</dt><dd id="kv-transport">—</dd></div>
+        <div><dt>Client ID</dt><dd id="kv-client">—</dd></div>
+        <div><dt>IO threads</dt><dd id="kv-io">—</dd></div>
+        <div><dt>Datagram</dt><dd id="kv-datagram">—</dd></div>
+        <div><dt>Uptime</dt><dd id="kv-uptime">—</dd></div>
+        <div><dt>Panel</dt><dd id="kv-panel">—</dd></div>
+      </dl>
+      <div class="meters" aria-label="Active flow utilization">
+        <div class="meter-row">
+          <span>TCP</span>
+          <div class="meter"><i id="meter-tcp"></i></div>
+          <b id="meter-tcp-value">0</b>
+        </div>
+        <div class="meter-row">
+          <span>UDP</span>
+          <div class="meter"><i id="meter-udp"></i></div>
+          <b id="meter-udp-value">0</b>
+        </div>
+      </div>
+    </article>
+
+    <article class="card span-2 table-card" style="--i:6">
+      <header class="card-head">
+        <div>
+          <p class="card-kicker" id="routes-kicker">ROUTES</p>
+          <h2 id="routes-title">Local mappings</h2>
+        </div>
+        <span class="count-chip" id="routes-count">0</span>
+      </header>
+      <div class="table-scroll">
+        <table class="routes">
+          <thead><tr id="routes-head"></tr></thead>
+          <tbody id="routes-body"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="routes-empty" hidden>No routes configured.</p>
+    </article>
+
+    <article class="card span-2 sessions-card" style="--i:7">
+      <header class="card-head">
+        <div>
+          <p class="card-kicker">TOPOLOGY</p>
+          <h2 id="sessions-title">Connections</h2>
+        </div>
+        <span class="count-chip" id="sessions-count">0</span>
+      </header>
+      <div class="node-grid" id="sessions"></div>
+      <p class="empty" id="sessions-empty" hidden>No active sessions.</p>
+    </article>
+
+    <article class="card span-2 signals-card" style="--i:8">
+      <header class="card-head">
+        <div>
+          <p class="card-kicker">DIAGNOSTICS</p>
+          <h2>Signals</h2>
+        </div>
+        <span class="count-chip" id="signals-count">0</span>
+      </header>
+      <ul class="signals" id="signals"></ul>
+      <p class="empty" id="signals-empty" hidden>No anomalies recorded.</p>
+    </article>
+  </section>
+</main>
+
+<footer class="footer">
+  <span id="footer-left">Port Tunnel Observatory</span>
+  <span id="footer-right">—</span>
+</footer>
+
+<script src="/app.js" defer></script>
+</body>
+</html>

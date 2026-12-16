@@ -1,0 +1,7 @@
+# 本地客户端启动面板配置（Main launcher 的可选配置文件）
+# 不传配置文件时默认 listen=127.0.0.1:9090，workDir=./runtime/launcher（相对当前目录）
+listen: 127.0.0.1:9090
+# 非回环监听时必须配置 tokenFile
+# tokenFile: ./panel.token
+# 相对路径以本配置文件所在目录为基准
+workDir: ../runtime/launcher

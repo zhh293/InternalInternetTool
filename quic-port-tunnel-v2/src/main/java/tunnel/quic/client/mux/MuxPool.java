@@ -129,6 +129,31 @@ public final class MuxPool {
         return tcp;
     }
 
+    /** 以下只读计数供面板在会话 EventLoop 上采集。R10 */
+    public int activeUdp() {
+        return udp;
+    }
+
+    public int opening() {
+        return opening;
+    }
+
+    public int size() {
+        return muxes.size();
+    }
+
+    public int tcpBytes() {
+        return tcpBytes;
+    }
+
+    public int udpPackets() {
+        return udpPackets;
+    }
+
+    public int udpBytes() {
+        return udpBytes;
+    }
+
     boolean reserveTcp(String direction, int bytes) {
         if (tcpBytes + bytes > limits.tcpBudget) return false;
         tcpBytes += bytes;
@@ -174,6 +199,8 @@ public final class MuxPool {
         mux.udpBytes += bytes;
         metrics.add("udp.packets", 1);
         metrics.add("udp.bytes", bytes);
+        metrics.addTotal("total.bytes", bytes);
+        metrics.addTotal("total.udp.bytes", bytes);
         metrics.max("udp.peak.bytes", udpBytes);
         return true;
     }
