@@ -53,14 +53,14 @@ public final class LauncherServer implements AutoCloseable {
     }
 
     private final HttpServer server;
-    private final LauncherService service;
+    private final LauncherBackend service;
     private final byte[] token;
     private final long startedAt;
     private final Map<String, Asset> assets;
     private final ExecutorService http;
     private volatile boolean running = true;
 
-    private LauncherServer(LauncherConfig config, LauncherService service) throws IOException {
+    private LauncherServer(LauncherConfig config, LauncherBackend service) throws IOException {
         this.service = service;
         this.token = config.token == null ? null : config.token.getBytes(StandardCharsets.UTF_8);
         this.startedAt = System.currentTimeMillis();
@@ -73,11 +73,10 @@ public final class LauncherServer implements AutoCloseable {
         this.server.createContext("/", this::handle);
     }
 
-    public static LauncherServer start(LauncherConfig config, LauncherService service) throws IOException {
+    public static LauncherServer start(LauncherConfig config, LauncherBackend service) throws IOException {
         LauncherServer launcher = new LauncherServer(config, service);
         launcher.server.start();
-        String healthRole = service.role() == LauncherConfig.Role.CLIENT ? "launcher" : "server-launcher";
-        System.out.println("launcher=LISTENING role=" + healthRole + " listen="
+        System.out.println("launcher=LISTENING role=" + service.healthRole() + " listen="
                 + PanelSnapshots.address(launcher.address()));
         return launcher;
     }
@@ -154,7 +153,7 @@ public final class LauncherServer implements AutoCloseable {
             if ("/api/health".equals(path)) {
                 Map<String, Object> health = new LinkedHashMap<>();
                 health.put("status", "ok");
-                health.put("role", service.role() == LauncherConfig.Role.CLIENT ? "launcher" : "server-launcher");
+                health.put("role", service.healthRole());
                 health.put("uptimeMillis", Math.max(0, System.currentTimeMillis() - startedAt));
                 send(exchange, 200, PanelSnapshots.json(health), "application/json; charset=utf-8", false);
                 return;

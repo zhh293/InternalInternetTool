@@ -1,0 +1,7 @@
+# 本地一键部署/管理面板配置（Main ops 的可选配置文件）
+# 不传配置文件时默认 listen=127.0.0.1:9094，workDir=./runtime/ops（相对当前目录）
+listen: 127.0.0.1:9094
+# 非回环监听时必须配置 tokenFile
+# tokenFile: ./ops.token
+# 相对路径以本配置文件所在目录为基准
+workDir: ../runtime/ops

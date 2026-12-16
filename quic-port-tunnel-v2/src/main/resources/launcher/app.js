@@ -64,44 +64,71 @@
     return !!(state.schema && state.schema.role === 'server');
   }
 
+  function isOps() {
+    return !!(state.schema && state.schema.role === 'ops');
+  }
+
   function roleName() {
+    if (isOps()) return '隧道';
     return isServer() ? '服务端' : '客户端';
   }
 
   function applyRoleCopy(schema) {
+    var ops = !!(schema && schema.role === 'ops');
     var server = !!(schema && schema.role === 'server');
-    var title = server ? 'Server Launcher' : 'Client Launcher';
-    var role = server ? '服务端' : '客户端';
+    var title = ops ? 'One-Click Ops' : (server ? 'Server Launcher' : 'Client Launcher');
+    var role = ops ? '隧道' : (server ? '服务端' : '客户端');
     document.title = 'Port Tunnel · ' + title;
     setText('brand-title', title);
-    setText('role-chip', server ? 'SERVER LAUNCHER' : 'LOCAL LAUNCHER');
-    setText('ribbon-label', server ? 'SERVER' : 'CLIENT');
-    setText('run-title', '本地' + role);
-    setText('start-btn', '一键启动' + role);
-    setText('stop-btn', '停止' + role);
-    setText('status-state-label', role + '状态');
+    setText('role-chip', ops ? 'OPS LAUNCHER' : (server ? 'SERVER LAUNCHER' : 'LOCAL LAUNCHER'));
+    setText('ribbon-label', ops ? 'OPS' : (server ? 'SERVER' : 'CLIENT'));
+    setText('run-title', ops ? '一键部署与启动' : ('本地' + role));
+    setText('start-btn', ops ? '一键部署并启动' : ('一键启动' + role));
+    setText('stop-btn', ops ? '停止全部' : ('停止' + role));
+    setText('status-state-label', ops ? '运行状态' : (role + '状态'));
     setText('panel-link', '打开' + role + '观测面板 ↗');
-    setText('logs-title', role + '日志');
+    setText('logs-title', ops ? '运行日志' : (role + '日志'));
     var aria = $('logs');
     if (aria) aria.setAttribute('aria-label', role + '运行日志');
     setText('footer-brand', 'PORT TUNNEL · ' + title.toUpperCase());
     var foot = $('form-foot');
     if (foot) {
       foot.innerHTML = '';
-      foot.appendChild(document.createTextNode('字段说明、默认值与范围来自' + role + '配置解析器；带 '));
-      var strong = document.createElement('b');
-      strong.textContent = '必填';
-      foot.appendChild(strong);
-      foot.appendChild(document.createTextNode(' 标记的项不能为空。配置文件写入工作目录的 '));
-      var code = document.createElement('code');
-      code.textContent = server ? 'server.yml' : 'client.yml';
-      foot.appendChild(code);
-      foot.appendChild(document.createTextNode('，凭据与身份文件内容不会回显到页面。'));
+      if (ops) {
+        foot.appendChild(document.createTextNode('字段默认值与校验来自客户端/服务端配置解析器；带 '));
+        var strong = document.createElement('b');
+        strong.textContent = '必填';
+        foot.appendChild(strong);
+        foot.appendChild(document.createTextNode(' 标记的项不能为空。保存会生成工作目录的 '));
+        var c1 = document.createElement('code');
+        c1.textContent = 'client.yml';
+        foot.appendChild(c1);
+        foot.appendChild(document.createTextNode(' / '));
+        var c2 = document.createElement('code');
+        c2.textContent = 'server.yml';
+        foot.appendChild(c2);
+        foot.appendChild(document.createTextNode('，并在点击“一键部署并启动”时上传远端；观测面板默认不启动。'));
+      } else {
+        foot.appendChild(document.createTextNode('字段说明、默认值与范围来自' + role + '配置解析器；带 '));
+        var strong2 = document.createElement('b');
+        strong2.textContent = '必填';
+        foot.appendChild(strong2);
+        foot.appendChild(document.createTextNode(' 标记的项不能为空。配置文件写入工作目录的 '));
+        var code = document.createElement('code');
+        code.textContent = server ? 'server.yml' : 'client.yml';
+        foot.appendChild(code);
+        foot.appendChild(document.createTextNode('，凭据与身份文件内容不会回显到页面。'));
+      }
     }
     var tips = $('tips-list');
     if (tips) {
       tips.innerHTML = '';
-      var items = server ? [
+      var items = ops ? [
+        'SSH 私钥需本机准备（可导入一次，或填写已有路径/使用 ~/.ssh 默认密钥）；服务端身份 identity.p12 和客户端凭据无需手工导入：保存/启动时优先从远端现有部署获取，否则自动生成并与服务端对齐，公钥也会自动导出。',
+        '客户端 clientId、凭据内容、授权协议/端口必须与服务端 clients 一致；保存时会自动校验两端对齐。',
+        '点击“一键部署并启动”会自动上传 build/classes、lib、配置与凭据，重启远端服务端，然后启动本机客户端。',
+        '本模式不启动客户端/服务端观测面板：生成的 client.yml 和 server.yml 均不包含 panel 段，避免端口占用。'
+      ] : (server ? [
         '客户端授权中的 clientId、凭据文件内容、授权协议与端口必须与客户端一致。',
         '身份文件为 PKCS#12（含私钥与证书，别名 tunnel）；用 public-key 导出公钥交给客户端。',
         '同一 clientId 的 sessionsPerClient 需与客户端 connections 保持一致。',
@@ -111,7 +138,7 @@
         '公钥文件来自服务端 public-key identity.p12 server-public.pem。',
         '服务端凭据文件内容须与客户端凭据文件一致。',
         '客户端观测面板默认监听 127.0.0.1:9091，启动后可从左侧按钮打开。'
-      ];
+      ]);
       items.forEach(function (text) {
         var li = document.createElement('li');
         li.textContent = text;
@@ -269,7 +296,8 @@
     fileInput.type = 'file';
     fileInput.hidden = true;
     fileInput.accept = def.importKind === 'publicKey' ? '.pem,.pub,.txt'
-      : def.importKind === 'identity' ? '.p12,.pfx' : '.txt,.token';
+      : def.importKind === 'identity' ? '.p12,.pfx'
+      : def.importKind === 'sshKey' ? '.pem,.key,*' : '.txt,.token';
     bindImport(importButton, fileInput, def.importKind, control, fileNameProvider);
     row.appendChild(importButton);
     row.appendChild(fileInput);
@@ -396,6 +424,8 @@
 
   function buildMappingsSection(group, mappings) {
     var card = createSectionCard(group);
+    var namespace = group.namespace || '';
+    var pathPrefix = namespace ? namespace + '.' : '';
     var actions = document.createElement('div');
     actions.className = 'mapping-head-actions';
     var count = document.createElement('span');
@@ -434,7 +464,7 @@
 
     function render(list) {
       Object.keys(state.wrappers).forEach(function (key) {
-        if (key.indexOf('mappings[') === 0) delete state.wrappers[key];
+        if (key.indexOf('mappings[') === 0 || key.indexOf('.mappings[') >= 0) delete state.wrappers[key];
       });
       rows.innerHTML = '';
       var values = Array.isArray(list) && list.length ? list : [defaults()];
@@ -444,7 +474,7 @@
         row.className = 'mapping-row';
         row.dataset.row = String(index);
         (schema.mappings.fields || []).forEach(function (def) {
-          var dataPath = 'mappings[' + index + '].' + def.path;
+          var dataPath = pathPrefix + 'mappings[' + index + '].' + def.path;
           var cell = document.createElement('div');
           cell.className = 'mapping-cell field';
           cell.dataset.path = dataPath;
@@ -536,6 +566,8 @@
 
   function buildClientsSection(group, clients) {
     var card = createSectionCard(group);
+    var namespace = group.namespace || '';
+    var pathPrefix = namespace ? namespace + '.' : '';
     var actions = document.createElement('div');
     actions.className = 'mapping-head-actions';
     var count = document.createElement('span');
@@ -574,7 +606,7 @@
 
     function render(list) {
       Object.keys(state.wrappers).forEach(function (key) {
-        if (key.indexOf('clients[') === 0) delete state.wrappers[key];
+        if (key.indexOf('clients[') === 0 || key.indexOf('.clients[') >= 0) delete state.wrappers[key];
       });
       rows.innerHTML = '';
       var values = Array.isArray(list) && list.length ? list : [defaults()];
@@ -584,7 +616,7 @@
         row.className = 'mapping-row client-row';
         row.dataset.row = String(index);
         ((schema.clients && schema.clients.fields) || []).forEach(function (def) {
-          var dataPath = 'clients[' + index + '].' + def.path;
+          var dataPath = pathPrefix + 'clients[' + index + '].' + def.path;
           var cell = document.createElement('div');
           cell.className = 'mapping-cell field';
           cell.dataset.path = dataPath;
@@ -672,12 +704,14 @@
     $('sections').innerHTML = '';
 
     (schema.groups || []).forEach(function (group) {
-      if (group.id === 'mappings') {
-        $('sections').appendChild(buildMappingsSection(group, config.mappings));
+      if (group.kind === 'mappings' || group.id === 'mappings') {
+        var mappingList = group.namespace ? getPath(config, group.namespace + '.mappings') : config.mappings;
+        $('sections').appendChild(buildMappingsSection(group, mappingList));
         return;
       }
-      if (group.id === 'clients') {
-        $('sections').appendChild(buildClientsSection(group, config.clients));
+      if (group.kind === 'clients' || group.id === 'clients') {
+        var clientList = group.namespace ? getPath(config, group.namespace + '.clients') : config.clients;
+        $('sections').appendChild(buildClientsSection(group, clientList));
         return;
       }
       var card = createSectionCard(group);
@@ -694,12 +728,19 @@
     });
 
     bindPanelToggle();
-    var transport = state.controls['transport'];
-    if (transport) {
+    var transportControls = [];
+    Object.keys(state.controls).forEach(function (path) {
+      if (path === 'transport' || /\.transport$/.test(path)) transportControls.push(state.controls[path]);
+    });
+    if (transportControls.length) {
       var syncTransport = function () {
-        $('transport-chip').textContent = String(transport.value || 'quic').toUpperCase();
+        var picked = null;
+        if (state.controls['client.transport']) picked = state.controls['client.transport'];
+        else if (state.controls['transport']) picked = state.controls['transport'];
+        else picked = transportControls[0];
+        $('transport-chip').textContent = String((picked && picked.value) || 'quic').toUpperCase();
       };
-      transport.addEventListener('change', syncTransport);
+      transportControls.forEach(function (control) { control.addEventListener('change', syncTransport); });
       syncTransport();
     }
   }
@@ -742,7 +783,10 @@
       setPath(result, def.path, value);
     });
     if (isServer()) result.clients = collectClientRows();
-    else result.mappings = collectMappingRows();
+    else if (isOps()) {
+      setPath(result, 'client.mappings', collectMappingRows());
+      setPath(result, 'server.clients', collectClientRows());
+    } else result.mappings = collectMappingRows();
     return result;
   }
 
@@ -807,9 +851,14 @@
 
   function updateButtons() {
     var running = !!(state.status && state.status.running);
-    $('start-btn').disabled = state.busy || state.locked || running;
+    if (isOps()) {
+      $('start-btn').disabled = state.busy || state.locked;
+      $('stop-btn').disabled = state.busy || state.locked;
+    } else {
+      $('start-btn').disabled = state.busy || state.locked || running;
+      $('stop-btn').disabled = state.busy || state.locked || !running;
+    }
     $('save-btn').disabled = state.busy || state.locked;
-    $('stop-btn').disabled = state.busy || state.locked || !running;
   }
 
   function submit(path) {
@@ -823,7 +872,7 @@
       state.busy = false;
       if (result.ok) {
         if (result.data && result.data.config) state.config = result.data.config;
-        showToast(path === '/api/start' ? roleName() + '已启动' : '配置已保存并通过校验', 'ok');
+        showToast(path === '/api/start' ? (isOps() ? '已部署并启动' : roleName() + '已启动') : '配置已保存并通过校验', 'ok');
         refreshStatus();
         updateButtons();
       } else if (result.status === 401) {
@@ -857,7 +906,7 @@
       if (result.ok) {
         state.status = result.data;
         renderStatus();
-        showToast(roleName() + '已停止', 'ok');
+        showToast(isOps() ? '已停止本地客户端与远端服务端' : roleName() + '已停止', 'ok');
       } else {
         showToast((result.data && result.data.message) || '停止失败', 'error');
         setMode('error');
@@ -923,7 +972,18 @@
       logsEl.scrollTop = logsEl.scrollHeight;
     }
 
-    if (running) {
+    if (isOps()) {
+      if (running) {
+        var opsDetail = status.state || '运行中';
+        if (status.client && status.client.pid) opsDetail += ' · client pid ' + status.client.pid;
+        if (status.remote && status.remote.host) opsDetail += ' · ' + status.remote.host + ':' + (status.remote.remoteDir || '');
+        setText('ribbon-main', opsDetail);
+      } else if (status.remoteState === 'ERROR') {
+        setText('ribbon-main', '上次部署/启动失败 — 查看日志或修正配置后重试');
+      } else {
+        setText('ribbon-main', '未运行 — 填写配置和 SSH 后点击“一键部署并启动”');
+      }
+    } else if (running) {
       var detail = roleName() + '运行中';
       if (status.pid != null) detail += ' · pid ' + status.pid;
       var stateName = status.state || status.clientState || status.serverState;
@@ -941,7 +1001,7 @@
 
   function tickClock() {
     var status = state.status || {};
-    var detail = status.running && status.pid != null ? 'PID ' + status.pid : 'IDLE';
+    var detail = status.running ? (status.state || (status.pid != null ? 'PID ' + status.pid : 'RUNNING')) : 'IDLE';
     setText('footer-right', weekdayClock() + ' · ' + detail);
   }
 

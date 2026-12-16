@@ -231,6 +231,7 @@ java -cp "lib/*:build/classes" tunnel.quic.bootstrap.Main client config/client.y
 
 | 方式 | 命令 | 配置文件来源 | 适合场景 |
 | --- | --- | --- | --- |
+| 一键部署管理台（推荐） | `scripts/oneclick.ps1 [ops.yml]` | 同一页面维护 SSH + 服务端/客户端配置，保存生成 `client.yml`/`server.yml` 并上传远端 | 日常一键部署、同时启停远端服务端和本机客户端、管理映射（不启动观测面板） |
 | 直接命令行 | `Main server config/server.yml` / `Main client config/client.yml` | 手动复制示例后编辑，路径作为参数传入 | 服务器常驻部署、脚本/服务管理器托管、需要明确控制每个参数 |
 | 客户端 Launcher | `scripts/launcher.ps1 [launcher.yml]` | 浏览器表单保存到工作目录并生成 `client.yml` | 本地调试、导入公钥/凭据文件、图形化编辑与启停 |
 | 服务端 Launcher | `scripts/server-launcher.ps1 [launcher.yml]` | 浏览器表单保存到工作目录并生成 `server.yml` | 本机管理服务端配置、导入身份/凭据、一键启停 |
@@ -372,6 +373,86 @@ workDir: ../runtime/server-launcher
   `clients.<clientId>` 的授权范围内，则会在运行时注册阶段被服务端拒绝并记录日志，需要两端对齐。
 - 直接命令行启动失败时，优先检查：YAML 路径是否正确、YAML 内相对路径是否基于配置文件目录、
   凭据内容两端是否一致、服务端是否已监听、防火墙/安全组是否放行 `listen` 端口以及访客端口。
+
+## 一键部署与本机管理台（ops）
+
+日常使用推荐使用 `ops` 模式：在一个本机页面里同时维护 SSH、客户端配置、服务端配置和映射，点一次按钮
+完成“上传程序与配置 → 重启远端服务端 → 启动本机客户端”，不需要手工 SSH / scp / nano。
+本模式**不会启动客户端和服务端观测面板**，生成的 `client.yml`、`server.yml` 都不包含 `panel` 段。
+
+### 启动管理台
+
+```powershell
+powershell -File scripts/oneclick.ps1
+# 或指定管理台配置
+powershell -File scripts/oneclick.ps1 config/ops.example.yml
+```
+
+等价 Java 命令：
+
+```sh
+java -cp "lib/*;build/classes" tunnel.quic.bootstrap.Main ops [ops.yml]
+```
+
+默认监听 `http://127.0.0.1:9094/`，工作目录为 `runtime/ops`。`ops.yml` 仅控制管理台本身：
+
+```yaml
+listen: 127.0.0.1:9094
+# tokenFile: ./ops.token   # 非回环监听必填
+workDir: ../runtime/ops
+```
+
+脚本会先执行构建再切到项目根目录启动。本机需要可在命令行使用 OpenSSH 的 `ssh` 和 `scp`，并能用私钥免密
+登录目标服务器；远程 Linux 需要 Java（`JAVA_BIN` 默认 `java`）。
+
+### 页面使用步骤
+
+1. 打开 `http://127.0.0.1:9094/`。
+2. 在 **SSH 远程部署** 中填写：
+   - 远程服务器地址、SSH 端口（默认 22）、SSH 用户（默认 `root`）；
+   - SSH 私钥文件：可点“导入文件”选择私钥（保存为工作目录 `ssh-key.pem`），也可直接填绝对路径；
+   - 远程部署目录：例如当前远端部署目录 `/root/terraria-tunnel`；
+   - 远端 Java 参数（默认 `-Xmx128m -Dfile.encoding=UTF-8`）。
+3. 在 **服务端** 区域填写服务端监听、客户端授权等；`identityFile`（默认 `./identity.p12`）**无需手工导入**：
+   保存/启动时如果本地不存在，会先尝试通过 SSH 从远端 `<remoteDir>/config/` 获取已有身份文件；远端也没有时
+   自动用 JDK `keytool` 生成新的 PKCS#12 身份并自动导出客户端公钥 `server-public.pem`（客户端配置自动固定该公钥）。
+4. 在 **客户端** 区域填写 `endpoint`（远端公网地址和端口）、`clientId`、连接数以及 `mappings`；
+   客户端凭据（默认 `./client.token`）与服务端对应 `clients.<clientId>.credentialFile` **无需手工导入**：
+   本地缺失时优先从远端已有文件获取，获取不到会自动生成随机令牌并同步写入客户端与服务端凭据文件；若一侧已有文件，
+   会自动复制到另一侧对齐。只有希望替换已有身份/令牌时才需要点击“导入文件”。
+5. 点击“保存并校验”：页面会把两端配置分别校验并检查对齐关系（`transport`、`maxDatagram`、`clientId` 与凭据内容、
+   映射协议/端口是否在服务端授权内、`connections` 是否超过 `sessionsPerClient`），校验通过后在
+   `runtime/ops` 生成 `client.yml` 和 `server.yml`。
+6. 点击“一键部署并启动”，管理台会自动：
+   - 通过 SSH 在远端创建目录并上传 `build/classes`、`lib`、`server.yml`、`identity.p12`、凭据文件与 `tunnelctl.sh`；
+   - 在远端执行 `tunnelctl.sh restart`（`nohup java ... Main server config/server.yml`，PID 写入 `server.pid`，
+     日志写入 `server.log`），等待日志出现 `server=LISTENING`；
+   - 启动本机客户端进程 `Main client client.yml`（工作目录 `runtime/ops`，日志 `client.log`）。
+7. 右侧显示本机客户端与远端服务端状态和合并日志。以后修改映射、授权端口、连接数等服务端/客户端配置后，
+   再点击“保存并校验”→“一键部署并启动”即可自动覆盖远端配置并重启两端；“停止全部”会停止本机客户端并执行
+   远端 `tunnelctl.sh stop`。
+
+### 部署到远端的文件布局
+
+以 `remoteDir=/root/terraria-tunnel` 为例：
+
+```text
+/root/terraria-tunnel/
+  build/classes/           上传的程序类
+  lib/                     上传的依赖
+  config/server.yml       管理台生成的 server.yml（无 panel 段）
+  config/identity.p12     服务端身份
+  config/client.token     客户端凭据（文件名以配置为准）
+  config/...              其他客户端凭据
+  tunnelctl.sh            远端启停脚本
+  server.pid / server.log 远端进程 PID 与日志
+```
+
+对应的服务端 YAML 内相对路径（`identityFile`、`credentialFile`）必须位于 `runtime/ops` 工作目录内并使用
+相对路径；管理台会自动在 `runtime/ops` 内获取/生成这些文件，无需手工准备。SSH 私钥仍只保存在本机：可导入一次
+保存为 `ssh-key.pem`、填写本机绝对路径，或留空让管理台自动尝试 `~/.ssh/id_ed25519`、`~/.ssh/id_rsa`、
+`~/.ssh/id_ecdsa`。管理台本身的工作目录草稿与生成配置保存在 `runtime/ops/`（可整个保留，下次打开页面继续使用）。
+观测面板如有需要，仍可使用前面的 `launcher` / `launcher-server` 方式手工开启；`ops` 模式默认不启用。
 
 ## 部署案例：本机 Windows 客户端 + 远程 Linux 服务端（本机实际配置）
 

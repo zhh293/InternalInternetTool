@@ -7,6 +7,7 @@ import tunnel.quic.launcher.ClientConfigDraft;
 import tunnel.quic.launcher.LauncherConfig;
 import tunnel.quic.launcher.LauncherServer;
 import tunnel.quic.launcher.LauncherService;
+import tunnel.quic.launcher.OpsService;
 import tunnel.quic.launcher.ServerConfigDraft;
 import tunnel.quic.panel.PanelServer;
 import tunnel.quic.panel.PanelSnapshots;
@@ -50,8 +51,10 @@ public final class PanelTest {
         redaction();
         launcher();
         serverLauncher();
+        opsLauncher();
+        opsAutoSecrets();
         System.out.println("PASS panel config, LongAdder totals, HTTP status codes, ETag/304, gzip, SSE, redaction, "
-                + "client launcher and server launcher");
+                + "client launcher, server launcher and ops launcher");
     }
 
     private static void accumulators() {
@@ -546,6 +549,147 @@ public final class PanelTest {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private static void opsLauncher() throws Exception {
+        Path dir = Files.createTempDirectory("ops-launcher");
+        generateIdentity(dir.resolve("identity.p12"));
+        Files.writeString(dir.resolve("client.token"), "credential-secret\n");
+        Map<String, Object> schema = new OpsService(dir).schema();
+        check("ops".equals(schema.get("role")));
+        List<Map<String, Object>> fields = (List<Map<String, Object>>) schema.get("fields");
+        Map<String, Map<String, Object>> byPath = new LinkedHashMap<>();
+        for (Map<String, Object> field : fields) byPath.put((String) field.get("path"), field);
+        check(byPath.containsKey("ssh.host") && byPath.containsKey("ssh.identityFile"));
+        check(byPath.containsKey("client.transport") && byPath.containsKey("client.server.endpoint"));
+        check(byPath.containsKey("server.transport") && byPath.containsKey("server.identityFile"));
+        check(!byPath.containsKey("panel.enabled") && !byPath.containsKey("client.panel.listen"));
+        check(!byPath.containsKey("client.server.trustedPublicKeyFile"));
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) schema.get("groups");
+        for (Map<String, Object> group : groups) {
+            check(!"panel".equals(group.get("id")));
+        }
+        Map<String, Object> defaults = (Map<String, Object>) schema.get("defaults");
+        check("".equals(getPath(defaults, "ssh.host")));
+        check("/root/tunnel".equals(getPath(defaults, "ssh.remoteDir")));
+        check(!((Map<String, Object>) getPath(defaults, "client")).containsKey("panel"));
+        check(!((Map<String, Object>) getPath(defaults, "server")).containsKey("panel"));
+
+        try (OpsService service = new OpsService(dir)) {
+            Map<String, Object> importedIdentity = service.importFile("identity",
+                    Base64.getEncoder().encodeToString(Files.readAllBytes(dir.resolve("identity.p12"))));
+            check("./identity.p12".equals(importedIdentity.get("path")));
+            check(Files.isRegularFile(dir.resolve("server-public.pem")));
+            Map<String, Object> importedCredential = service.importFile("credential", "credential-secret\n");
+            check("./client.token".equals(importedCredential.get("path")));
+            Map<String, Object> importedKey = service.importFile("sshKey",
+                    "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n");
+            check("./ssh-key.pem".equals(importedKey.get("path")));
+
+            Map<String, Object> form = validOpsForm();
+            Map<String, Object> saved = service.save(form);
+            check(Boolean.TRUE.equals(saved.get("ok")));
+            check(String.valueOf(saved.get("configPath")).contains("client.yml"));
+            check(Files.isRegularFile(dir.resolve("client.yml")));
+            check(Files.isRegularFile(dir.resolve("server.yml")));
+            Settings.Client client = new Settings.Client(dir.resolve("client.yml"));
+            Settings.Server server = new Settings.Server(dir.resolve("server.yml"));
+            check(client.panel == null);
+            check(server.panel == null);
+            check(client.endpoint.getPort() == 17443);
+            check("office".equals(client.id));
+            check(server.permissions.containsKey("office"));
+            check(Files.readString(dir.resolve("client.yml")).contains("./server-public.pem"));
+            check(!Files.readString(dir.resolve("server.yml")).contains("panel:"));
+
+            Map<String, Object> bad = validOpsForm();
+            put(bad, "ssh.remoteDir", "/root/../bad");
+            put(bad, "server.transport", "quic");
+            put(bad, "server.clients", List.of(Map.of(
+                    "name", "office", "credentialFile", "./client.token",
+                    "protocols", "tcp", "ports", "7777")));
+            boolean rejected = false;
+            try {
+                service.save(bad);
+            } catch (tunnel.quic.launcher.LauncherException error) {
+                rejected = true;
+                check(hasFieldError(error.errors, "ssh.remoteDir"));
+                check(hasFieldError(error.errors, "server.transport"));
+                check(hasFieldError(error.errors, "client.mappings[0].remotePort"));
+            }
+            check(rejected);
+            Map<String, Object> status = service.status();
+            check("ops".equals(status.get("role")));
+            check(Boolean.FALSE.equals(status.get("running")));
+
+            int port = freePort();
+            Path configFile = dir.resolve("ops.yml");
+            Files.writeString(configFile, "listen: 127.0.0.1:" + port + "\n"
+                    + "workDir: .\n");
+            LauncherConfig config = LauncherConfig.load(configFile, LauncherConfig.Role.OPS);
+            try (LauncherServer http = LauncherServer.start(config, service)) {
+                String base = "http://127.0.0.1:" + http.address().getPort();
+                HttpResponse<byte[]> health = get(base + "/api/health");
+                check(health.statusCode() == 200);
+                check(text(health).contains("\"role\":\"ops-launcher\""));
+                HttpResponse<byte[]> index = get(base + "/");
+                check(index.statusCode() == 200);
+                check(text(index).contains("Client Launcher"));
+                HttpResponse<byte[]> schemaResponse = get(base + "/api/schema");
+                check(schemaResponse.statusCode() == 200);
+                String schemaText = text(schemaResponse);
+                check(schemaText.contains("\"role\":\"ops\""));
+                check(schemaText.contains("ssh.identityFile"));
+                check(schemaText.contains("client.transport"));
+                check(schemaText.contains("server-clients"));
+                check(!schemaText.contains("panel.enabled"));
+                HttpResponse<byte[]> script = get(base + "/app.js");
+                check(text(script).contains("One-Click Ops"));
+                String json = new String(PanelSnapshots.json(form), StandardCharsets.UTF_8);
+                HttpResponse<byte[]> stopped = post(base + "/api/stop", "");
+                check(stopped.statusCode() == 200);
+                check(text(stopped).contains("\"running\":false"));
+                HttpResponse<byte[]> savedResponse = post(base + "/api/save", json);
+                check(savedResponse.statusCode() == 200);
+                check(text(savedResponse).contains("\"ok\":true"));
+                HttpResponse<byte[]> cross = post(base + "/api/save", json,
+                        "Origin", "http://evil.example");
+                check(cross.statusCode() == 403);
+            }
+        }
+    }
+
+    private static Map<String, Object> validOpsForm() {
+        Map<String, Object> form = new LinkedHashMap<>();
+        Map<String, Object> ssh = new LinkedHashMap<>();
+        ssh.put("host", "127.0.0.1");
+        ssh.put("port", 22);
+        ssh.put("user", "root");
+        ssh.put("identityFile", "./ssh-key.pem");
+        ssh.put("remoteDir", "/root/tunnel");
+        ssh.put("javaOptions", "-Xmx128m");
+        form.put("ssh", ssh);
+        Map<String, Object> client = ClientConfigDraft.defaults();
+        put(client, "transport", "tcp");
+        put(client, "server.endpoint", "127.0.0.1:17443");
+        put(client, "server.clientId", "office");
+        put(client, "server.credentialFile", "./client.token");
+        put(client, "server.connections", 1);
+        client.put("mappings", List.of(Map.of(
+                "id", "website", "protocol", "tcp", "remotePort", 18080, "localAddress", "127.0.0.1:8080")));
+        form.put("client", client);
+        Map<String, Object> server = ServerConfigDraft.defaults();
+        put(server, "transport", "tcp");
+        put(server, "listen", "0.0.0.0:17443");
+        put(server, "bindAddress", "0.0.0.0");
+        put(server, "identityFile", "./identity.p12");
+        put(server, "limits.sessionsPerClient", 1);
+        server.put("clients", List.of(Map.of(
+                "name", "office", "credentialFile", "./client.token",
+                "protocols", "tcp", "ports", "7777, 18080-18081")));
+        form.put("server", server);
+        return form;
+    }
+
     private static Map<String, Object> validServerForm() {
         Map<String, Object> form = ServerConfigDraft.defaults();
         put(form, "transport", "tcp");
@@ -561,6 +705,32 @@ public final class PanelTest {
                 "protocols", "tcp",
                 "ports", "7777, 18080-18081")));
         return form;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void opsAutoSecrets() throws Exception {
+        Path dir = Files.createTempDirectory("ops-auto");
+        Files.writeString(dir.resolve("ssh-key.pem"),
+                "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n");
+        Map<String, Object> form = validOpsForm();
+        put(form, "ssh.port", 1);
+        put(form, "server.clients", List.of(Map.of(
+                "name", "office", "credentialFile", "./office.token",
+                "protocols", "tcp", "ports", "7777, 18080-18081")));
+        try (OpsService service = new OpsService(dir)) {
+            Map<String, Object> saved = service.save(form);
+            check(Boolean.TRUE.equals(saved.get("ok")));
+            check(Files.size(dir.resolve("identity.p12")) > 0);
+            check(Files.isRegularFile(dir.resolve("server-public.pem")));
+            String clientToken = Files.readString(dir.resolve("client.token"), StandardCharsets.UTF_8).strip();
+            String serverToken = Files.readString(dir.resolve("office.token"), StandardCharsets.UTF_8).strip();
+            check(!clientToken.isEmpty());
+            check(clientToken.equals(serverToken));
+            Settings.Client client = new Settings.Client(dir.resolve("client.yml"));
+            Settings.Server server = new Settings.Server(dir.resolve("server.yml"));
+            check(client.panel == null && server.panel == null);
+            check(server.permissions.containsKey("office"));
+        }
     }
 
     private static void generateIdentity(Path target) throws Exception {

@@ -242,3 +242,36 @@ refreshMillis`。`clients[]` 至少 1 条，列表在保存时归一化为 `clie
 `role="server"`、`serverState`（通用 `state` 字段同时存在）与服务端内置 Observatory 面板地址。
 `GET /api/health` 对服务端启动器返回 `role="server-launcher"`；客户端启动器保持
 `role="launcher"`。该面板仅面向本机，复用令牌认证、Cookie、安全响应头、同源 POST 校验与静态资源缓存。
+
+## 11. 一键部署与本机管理台（Ops Launcher，扩展）
+
+入口 `Main ops [ops.yml]`（脚本 `scripts/oneclick.ps1`）默认监听 `127.0.0.1:9094`，工作目录
+`./runtime/ops`，`ops.yml` 同样支持 `listen`、`tokenFile`、`workDir`。页面在同一表单中维护：
+`ssh.host / port / user / identityFile / remoteDir / javaOptions`、客户端全部配置与 `mappings[]`、
+服务端全部配置与 `clients[]`；客户端与服务端 `panel` 组不展示，`POST /api/save` 强制关闭两端观测面板，
+生成的 `client.yml`、`server.yml` 不包含 `panel` 段。客户端公钥由服务端身份文件自动导出到工作目录
+`server-public.pem`，无需手工 `public-key`。
+
+`POST /api/save` 分别调用 `Settings.Client` / `Settings.Server` 同源校验规则，并额外检查两端对齐：
+`transport`、`maxDatagram` 一致，`connections <= sessionsPerClient`，`clientId` 在服务端授权中存在，
+映射协议/端口在对应权限内，客户端与服务端凭据内容一致；服务端身份与凭据文件必须位于工作目录内且使用
+相对路径，便于按远端 `config/` 目录镜像上传。
+
+保存/启动前自动准备敏感文件（`ensureLocalSecrets`）：`ssh.identityFile` 本地不存在时依次尝试
+`~/.ssh/id_ed25519`、`~/.ssh/id_rsa`、`~/.ssh/id_ecdsa`；服务端身份文件本地缺失时先通过 SSH `scp`
+读取远端 `<remoteDir>/config/<identityFile>`，远端也不存在则用 JDK `keytool` 生成 EC PKCS#12 身份并
+导出 `server-public.pem`；客户端与服务端凭据文件通过同一客户端授权配对，优先复用已有本地文件，其次读取
+远端 `<remoteDir>/config/<credentialFile>`，都缺失时用 `SecureRandom` 生成随机令牌并同步写入两端文件。
+远端读取失败静默回退到本地生成，不阻塞离线保存。仍保留 `POST /api/import` 作为手工替换入口：
+`identity`（base64 PKCS#12，写入 `identity.p12` 并导出 `server-public.pem`）、`sshKey`（OpenSSH
+私钥，写入 `ssh-key.pem`）、`credential`（默认写入 `client.token`，带 `fileName` 时写入 `<name>.token`）。
+
+`POST /api/start` 依次：保存并生成 `client.yml`/`server.yml`；通过本机 OpenSSH `ssh`/`scp`
+（`BatchMode=yes`、`StrictHostKeyChecking=accept-new`、`ConnectTimeout=10`）创建远端目录，上传
+`build/classes`、`lib`、`config/server.yml`、身份/凭据文件与 `tunnelctl.sh`；远端执行
+`tunnelctl.sh restart`（`nohup java ... Main server config/server.yml`，PID 写 `server.pid`，日志写
+`server.log`）并等待 `server=LISTENING`；最后停止旧的本地客户端子进程并启动新的
+`Main client client.yml`。`POST /api/stop` 停止本地客户端并执行远端 `tunnelctl.sh stop`。
+`GET /api/status` 返回合并状态 `SERVER=<state> · CLIENT=<state>`、本地客户端状态/日志与远端最近一次
+部署输出；`GET /api/health` 返回 `role="ops-launcher"`。该模式不启动本地或远端观测面板，仍复用
+Launcher 的令牌/Cookie 鉴权、安全响应头、同源校验与静态资源缓存。

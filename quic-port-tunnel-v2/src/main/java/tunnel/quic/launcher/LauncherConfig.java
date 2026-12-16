@@ -20,7 +20,8 @@ public final class LauncherConfig {
     public enum Role {
         CLIENT("launcher", "launcher", "127.0.0.1:9090", "runtime/launcher", "../runtime/launcher"),
         SERVER("launcher-server", "server-launcher", "127.0.0.1:9092", "runtime/server-launcher",
-                "../runtime/server-launcher");
+                "../runtime/server-launcher"),
+        OPS("ops", "ops-launcher", "127.0.0.1:9094", "runtime/ops", "../runtime/ops");
 
         public final String command;
         public final String healthRole;

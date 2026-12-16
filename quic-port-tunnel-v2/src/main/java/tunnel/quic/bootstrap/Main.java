@@ -39,17 +39,21 @@ public final class Main {
                     StandardOpenOption.CREATE_NEW);
             return;
         }
-        if (args.length >= 1 && (args[0].equals("launcher") || args[0].equals("launcher-server"))
-                && args.length <= 2) {
-            LauncherConfig.Role role = args[0].equals("launcher")
-                    ? LauncherConfig.Role.CLIENT : LauncherConfig.Role.SERVER;
-            runLauncher(args.length == 2 ? Path.of(args[1]) : null, role);
+        if (args.length >= 1 && (args[0].equals("launcher") || args[0].equals("launcher-server")
+                || args[0].equals("ops")) && args.length <= 2) {
+            if (args[0].equals("ops")) {
+                runOps(args.length == 2 ? Path.of(args[1]) : null);
+            } else {
+                LauncherConfig.Role role = args[0].equals("launcher")
+                        ? LauncherConfig.Role.CLIENT : LauncherConfig.Role.SERVER;
+                runLauncher(args.length == 2 ? Path.of(args[1]) : null, role);
+            }
             return;
         }
         if (args.length != 2 || !(args[0].equals("server") || args[0].equals("client"))) {
             throw new IllegalArgumentException(
                     "Usage: server|client config.yml, launcher [launcher.yml], launcher-server [launcher.yml], "
-                            + "or public-key identity.p12 public.pem");
+                            + "ops [ops.yml], or public-key identity.p12 public.pem");
         }
         long startedAt = System.currentTimeMillis();
         if (args[0].equals("server")) {
@@ -156,6 +160,22 @@ public final class Main {
                     stopped.countDown();
                 }
             }, "launcher-shutdown"));
+            stopped.await();
+        }
+    }
+
+    private static void runOps(Path configFile) throws Exception {
+        LauncherConfig config = LauncherConfig.load(configFile, LauncherConfig.Role.OPS);
+        try (tunnel.quic.launcher.OpsService service = new tunnel.quic.launcher.OpsService(config.workDir);
+             LauncherServer server = LauncherServer.start(config, service)) {
+            CountDownLatch stopped = new CountDownLatch(1);
+            java.lang.Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                try {
+                    service.close();
+                } finally {
+                    stopped.countDown();
+                }
+            }, "ops-launcher-shutdown"));
             stopped.await();
         }
     }

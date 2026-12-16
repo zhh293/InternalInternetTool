@@ -32,7 +32,7 @@ import java.util.regex.Pattern;
  * 本地启动器：保存表单草稿、校验并生成 client.yml/server.yml、启动/停止对应子进程、
  * 收集日志与运行状态。客户端与服务端共用同一套面板服务逻辑。
  */
-public final class LauncherService implements AutoCloseable {
+public final class LauncherService implements LauncherBackend {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_LOG_LINES = 400;
     private static final int MAX_IMPORT_BYTES = 192 * 1024;
@@ -73,6 +73,11 @@ public final class LauncherService implements AutoCloseable {
 
     public LauncherConfig.Role role() {
         return role;
+    }
+
+    @Override
+    public String healthRole() {
+        return role == LauncherConfig.Role.CLIENT ? "launcher" : "server-launcher";
     }
 
     public Map<String, Object> schema() {
